@@ -1,0 +1,107 @@
+========================================================================
+EVIDÊNCIA TÉCNICA DA ÁRVORE AVL PRÓPRIA — URNA LÓGICA (VERÍDIA, 2042)
+========================================================================
+
+1. DEMONSTRAÇÃO DAS 4 ROTAÇÕES DE BALANCEAMENTO (LL, RR, LR, RL)
+------------------------------------------------------------------------
+
+=== CASO LL ===
+Cenário: Inserção decrescente à esquerda -> Rotação simples à direita (LL).
+Sequência inserida: [30, 20, 10] (chave gatilho: 10)
+Altura final: 2 | Total de rotações: 1 | Contadores: {'LL': 1, 'RR': 0, 'LR': 0, 'RL': 0}
+
+[Árvore antes da inserção da chave gatilho]
+[R] 30 (h=2, FB=1)
+└── [E] 20 (h=1, FB=0)
+
+[Subárvore imediatamente ANTES da rotação (desbalanceada, |FB| = 2)]
+[R] 30 (h=3, FB=2)
+└── [E] 20 (h=2, FB=1)
+    └── [E] 10 (h=1, FB=0)
+
+[Árvore imediatamente APÓS a rotação (balanceada, |FB| <= 1)]
+[R] 20 (h=2, FB=0)
+├── [E] 10 (h=1, FB=0)
+└── [D] 30 (h=1, FB=0)
+Log de rotação: Rotação simples à direita (LL) no pivô 30 (FB=2) -> nova raiz da subárvore: 20.
+
+=== CASO RR ===
+Cenário: Inserção crescente à direita -> Rotação simples à esquerda (RR).
+Sequência inserida: [10, 20, 30] (chave gatilho: 30)
+Altura final: 2 | Total de rotações: 1 | Contadores: {'LL': 0, 'RR': 1, 'LR': 0, 'RL': 0}
+
+[Árvore antes da inserção da chave gatilho]
+[R] 10 (h=2, FB=-1)
+└── [D] 20 (h=1, FB=0)
+
+[Subárvore imediatamente ANTES da rotação (desbalanceada, |FB| = 2)]
+[R] 10 (h=3, FB=-2)
+└── [D] 20 (h=2, FB=-1)
+    └── [D] 30 (h=1, FB=0)
+
+[Árvore imediatamente APÓS a rotação (balanceada, |FB| <= 1)]
+[R] 20 (h=2, FB=0)
+├── [E] 10 (h=1, FB=0)
+└── [D] 30 (h=1, FB=0)
+Log de rotação: Rotação simples à esquerda (RR) no pivô 10 (FB=-2) -> nova raiz da subárvore: 20.
+
+=== CASO LR ===
+Cenário: Inserção em joelho esquerda-direita -> Rotação dupla à direita (LR).
+Sequência inserida: [30, 10, 20] (chave gatilho: 20)
+Altura final: 2 | Total de rotações: 1 | Contadores: {'LL': 0, 'RR': 0, 'LR': 1, 'RL': 0}
+
+[Árvore antes da inserção da chave gatilho]
+[R] 30 (h=2, FB=1)
+└── [E] 10 (h=1, FB=0)
+
+[Subárvore imediatamente ANTES da rotação (desbalanceada, |FB| = 2)]
+[R] 30 (h=3, FB=2)
+└── [E] 10 (h=2, FB=-1)
+    └── [D] 20 (h=1, FB=0)
+
+[Árvore imediatamente APÓS a rotação (balanceada, |FB| <= 1)]
+[R] 20 (h=2, FB=0)
+├── [E] 10 (h=1, FB=0)
+└── [D] 30 (h=1, FB=0)
+Log de rotação: Rotação dupla à direita (LR) no pivô 30 (FB=2) -> nova raiz da subárvore: 20.
+
+=== CASO RL ===
+Cenário: Inserção em joelho direita-esquerda -> Rotação dupla à esquerda (RL).
+Sequência inserida: [10, 30, 20] (chave gatilho: 20)
+Altura final: 2 | Total de rotações: 1 | Contadores: {'LL': 0, 'RR': 0, 'LR': 0, 'RL': 1}
+
+[Árvore antes da inserção da chave gatilho]
+[R] 10 (h=2, FB=-1)
+└── [D] 30 (h=1, FB=0)
+
+[Subárvore imediatamente ANTES da rotação (desbalanceada, |FB| = 2)]
+[R] 10 (h=3, FB=-2)
+└── [D] 30 (h=2, FB=1)
+    └── [E] 20 (h=1, FB=0)
+
+[Árvore imediatamente APÓS a rotação (balanceada, |FB| <= 1)]
+[R] 20 (h=2, FB=0)
+├── [E] 10 (h=1, FB=0)
+└── [D] 30 (h=1, FB=0)
+Log de rotação: Rotação dupla à esquerda (RL) no pivô 10 (FB=-2) -> nova raiz da subárvore: 20.
+
+========================================================================
+2. DEMONSTRAÇÃO DE BUSCA NA AVL (CHAVE EXISTENTE E CHAVE INEXISTENTE)
+========================================================================
+
+[Árvore AVL de Consulta — 5 chaves fictícias inseridas]
+[R] 20 (h=3, FB=-1)
+├── [E] 10 (h=1, FB=0)
+└── [D] 40 (h=2, FB=0)
+    ├── [E] 30 (h=1, FB=0)
+    └── [D] 50 (h=1, FB=0)
+
+Busca por chave EXISTENTE (30):
+  - Encontrada: True
+  - Valor associado: VRD-SEC-030
+  - Altura do nó: 1
+  - Fator de balanceamento (FB): 0
+
+Busca por chave INEXISTENTE (99):
+  - Encontrada: False
+  - Valor associado: None
