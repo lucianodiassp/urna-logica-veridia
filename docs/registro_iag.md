@@ -1,5 +1,4 @@
-# Registro de Uso de IAG (RF12)
-
 | Ferramenta e data | Objetivo do prompt | Trecho/ideia aproveitada | Alterações feitas por você | Como foi validado |
 | :--- | :--- | :--- | :--- | :--- |
-| Ex: Antigravity (30/11/2026) | Estruturar arquitetura e regras do EP | Separação de pastas e checklist de restrições | Ajuste para refletir requisitos do IPT | Revisão manual contra o PDF do EP |
+| Gemini + Antigravity (30/11/2026) | Definir arquitetura modular, stack (Python + Streamlit) e regras de restrição (`RULES.md`) do EP | Separação de pastas (`models`, `structures`, `algorithms`, `game`, `ui`, `tests`) e divisão do projeto em 5 sprints | Adaptação da estrutura para versionamento no GitHub e inclusão das restrições contra uso de funções prontas (`sorted`, `deque`) | Revisão ponto a ponto contra os requisitos funcionais (RF01–RF12) e checklist do enunciado |
+| Antigravity (30/11/2026) | Implementar Sprint 1: classe `Registro`, gerador com `seed`, embaralhamento Fisher-Yates e algoritmos Bubble, Merge e Quick Sort | Esqueleto da classe `Registro`, lógica dos 3 algoritmos de ordenação com contagem de comparações/movimentações e bateria inicial de testes | Revisao no formato de `zona`/`secao`, revisão da chave composta | Execução do `pytest tests/test_fase1.py -v` (incluindo casos-limite: vetor vazio, 1 elemento, ordem inversa e empates na chave composta `zona -> secao -> timestamp`) e inspeção manual confirmando ausência de `.sort()`/`sorted()` |
