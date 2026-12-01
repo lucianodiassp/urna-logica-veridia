@@ -2,6 +2,7 @@
 
 from src.algorithms.busca import (
     ControladorVisitados,
+    ControladorVisitadosAVL,
     RegistroVisitadosTemporario,
     ResultadoBusca,
     buscar_bfs,
@@ -20,6 +21,7 @@ __all__ = [
     "merge_sort",
     "quick_sort",
     "ControladorVisitados",
+    "ControladorVisitadosAVL",
     "RegistroVisitadosTemporario",
     "ResultadoBusca",
     "buscar_bfs",

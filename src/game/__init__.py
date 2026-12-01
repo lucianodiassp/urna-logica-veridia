@@ -18,6 +18,20 @@ from src.game.fase3 import (
     criar_mapa_veridia,
     gerar_sucessores,
 )
+from src.game.fase4 import (
+    ACAO_ALVO_DESAFIO,
+    SEQUENCIAS_ROTACOES_AVL,
+    VERTICE_DESAFIO_PADRAO,
+    ComparacaoEstados,
+    DemonstracaoTecnicaAVL,
+    EvidenciaBuscaAVL,
+    EvidenciaRotacao,
+    Fase4CofreEstados,
+    ResultadoProvaCofre,
+    ResultadoRegistroEstado,
+    criar_configuracoes_desafio_fase4,
+    gerar_demonstracao_tecnica_avl,
+)
 from src.game.gerador import (
     OPCOES_VERIDIA,
     SECOES_VERIDIA,
@@ -46,4 +60,16 @@ __all__ = [
     "criar_mapa_veridia",
     "gerar_sucessores",
     "Fase3MapaSecoes",
+    "VERTICE_DESAFIO_PADRAO",
+    "ACAO_ALVO_DESAFIO",
+    "SEQUENCIAS_ROTACOES_AVL",
+    "ResultadoRegistroEstado",
+    "ComparacaoEstados",
+    "ResultadoProvaCofre",
+    "EvidenciaRotacao",
+    "EvidenciaBuscaAVL",
+    "DemonstracaoTecnicaAVL",
+    "criar_configuracoes_desafio_fase4",
+    "Fase4CofreEstados",
+    "gerar_demonstracao_tecnica_avl",
 ]

@@ -281,6 +281,10 @@ def test_bfs_e_dfs_grafo_pequeno_ordem_visita_conhecida_e_arvore_busca() -> None
         "estados_visitados",
         "tamanho_max_estrutura",
         "custo_total",
+        "avl_altura",
+        "avl_total_rotacoes",
+        "avl_nos",
+        "estados_repetidos_evitados",
     }
 
 
