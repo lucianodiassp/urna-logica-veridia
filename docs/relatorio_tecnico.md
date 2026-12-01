@@ -44,13 +44,13 @@ O jogador assume o papel de **Auditor Lógico da CIV**, encarregado de restaurar
 
 ### 2.3 Selos de Auditoria, Feedback de Ações Inválidas e Reinício Independente
 
-- **Progressão por Selos (`GerenciadorSessaoJogo`):** a barra lateral da interface mantém em tempo real o placar `Selos de Auditoria (X/5)` com barra de progresso e indicador visual (`[OK]` / `[  ]`) para cada um dos cinco selos definidos em `SELOS_AUDITORIA_DEFINICAO`.
+- **Progressão por Selos (`GerenciadorSessaoJogo`):** a barra lateral da interface mantém em tempo real o placar `Selos de auditoria (X/5)` com barra de progresso, *badges* visuais coloridos (ícones Material Symbols de verificado/bloqueado) para cada um dos cinco selos definidos em `SELOS_AUDITORIA_DEFINICAO`, notificações `st.toast` na conquista de cada selo e celebração visual ao concluir os 5/5.
 - **Feedback Claro sem Corrupção de Estado:** toda operação inválida é interceptada nos controladores em `src/game/` e devolve uma tupla `(False, mensagem_explicativa)` sem lançar exceções não tratadas nem alterar as estruturas internas:
   - *Fase 1:* algoritmo ou critério inexistente, quantidade `< 1` ou `seed` não inteira;
   - *Fase 2:* remoção em `Fila` ou `Pilha` vazia, tentativa de `desfazer()` com histórico vazio, violação da sequência de custódia (ex.: tentar inserir `E1` quando a posição 1 espera `E2`), ou novas jogadas após a conclusão;
   - *Fase 3:* vértice inexistente, ausência de conexão direta (*sem conexão*), tentativa de atravessar *porta bloqueada* (informando a pista exigida) e *energia insuficiente* (informando custo e saldo disponível);
   - *Fase 4:* tentativa de inserir estado com chave canônica já presente na AVL (retornando `aceito=False, duplicado=True` e incrementando `duplicados_bloqueados`).
-- **Navegação Livre e Reinício Independente (RF02):** por meio do menu *Jogar* e de `GerenciadorSessaoJogo.reiniciar_fase(id_fase)`, o usuário pode alternar livremente entre as cinco fases e reiniciar qualquer fase isoladamente (botões *Reiniciar Fase 1* a *Reiniciar Fase 5*) preservando integralmente o estado e os selos conquistados nas demais fases, além de contar com o botão global *Reiniciar Jogo Completo* (`reiniciar_jogo_completo()`).
+- **Navegação Livre e Reinício Independente (RF02):** por meio do menu *Jogar* (`st.segmented_control` indicando quais fases já tiveram selo conquistado) e de `GerenciadorSessaoJogo.reiniciar_fase(id_fase)`, o usuário pode alternar livremente entre as cinco fases e reiniciar qualquer fase isoladamente preservando integralmente o estado e os selos conquistados nas demais fases, além de contar com o botão global *Reiniciar jogo completo* (`reiniciar_jogo_completo()`).
 
 ---
 
@@ -143,6 +143,8 @@ Em um grafo estático sem condições, bastaria marcar o vértice `F` como visit
 
 ```text
 urna-logica-veridia/
+├── .streamlit/
+│   └── config.toml                        # Tema dual claro/escuro 100% local (sem fontes externas)
 ├── docs/
 │   ├── especificacao_regras.md
 │   ├── registro_iag.md
@@ -181,13 +183,15 @@ urna-logica-veridia/
 │   │   └── benchmarks.py                  # Script reproduzível de benchmarks e gráficos
 │   └── ui/
 │       ├── __init__.py
-│       └── app.py                         # Interface web local em Streamlit
+│       ├── app.py                         # Interface web local em Streamlit (claro/escuro)
+│       └── visualizacoes.py               # Tabuleiro visual, mapa ECharts clicável, AVL SVG e gráficos
 ├── tests/
 │   ├── test_fase1.py                      # Sprint 1: Registro, gerador, ordenação e AST
 │   ├── test_fase2.py                      # Sprint 2: Pilha, Fila, Lista, Fase 2 e AST
 │   ├── test_fase3.py                      # Sprint 3: Grafo, Estado, BFS/DFS, Fase 3 e AST
 │   ├── test_fase4.py                      # Sprint 4: ArvoreAVL, 4 rotações, Fase 4 e AST
-│   └── test_fase5.py                      # Sprint 5: Integração, 2 cenários, 5 selos, benchmarks e AST
+│   ├── test_fase5.py                      # Sprint 5: Integração, 2 cenários, 5 selos, benchmarks e AST
+│   └── test_ui.py                         # Testes de visualização (claro/escuro) e UI via AppTest
 ├── pytest.ini
 ├── requirements.txt
 ├── README.md
@@ -200,16 +204,16 @@ urna-logica-veridia/
 - **`src/structures/`:** implementa integralmente do zero as estruturas de dados lineares, o grafo por lista de adjacência e a Árvore AVL balanceada, fornecendo contratos genéricos (`Generic[T]` / `Generic[K, V]`) e operações seguras em casos-limite.
 - **`src/algorithms/`:** implementa algoritmos clássicos de ordenação e busca em espaço de estados desacoplados do jogo, recebendo funções de chave (`key`), objetivo (`eh_objetivo`) e transição (`gerar_sucessores`) por injeção de dependência.
 - **`src/game/`:** concentra toda a lógica de negócios, narrativa, geração determinística por `seed`, regras das cinco fases, motor unificado de sessão (`GerenciadorSessaoJogo`) e geração de benchmarks (`benchmarks.py`).
-- **`src/ui/`:** camada estritamente de apresentação em `app.py`, sem implementar regras de negócio nem algoritmos próprios; mantém o `GerenciadorSessaoJogo` em `st.session_state`, exibe o Menu Inicial (RF01: *Jogar*, *Resolver (Solver)*, *Instruções*, *Resultados/Métricas* e *Sair*) e renderiza grafos via `matplotlib` (sem `networkx`) e a AVL em texto monoespaçado.
-- **`tests/`:** valida comportamento funcional, casos-limite, integração ponta a ponta e conformidade arquitetural via análise da Árvore Sintática Abstrata (`ast`).
+- **`src/ui/`:** camada estritamente de apresentação dividida em `app.py` (fluxo de telas, Menu Inicial RF01, gamificação e replay via `@st.fragment`) e `visualizacoes.py` (tabuleiro visual da Fase 2, mapa interativo clicável em `st.echarts_chart` sem `networkx`, Árvore AVL em SVG e gráficos comparativos adaptados ao tema claro/escuro de `.streamlit/config.toml`), sem implementar regras de negócio nem algoritmos próprios.
+- **`tests/`:** valida comportamento funcional, casos-limite, integração ponta a ponta, interface web (`AppTest`) e conformidade arquitetural via análise da Árvore Sintática Abstrata (`ast`).
 
 ### 4.3 Escolha por Python + Streamlit (100% Local)
 
 Adotou-se **Python 3** combinado a **Streamlit** e **Matplotlib** (`requirements.txt`: `streamlit`, `pytest`, `matplotlib`) pelos seguintes motivos:
 
-- **Execução 100% local e portátil:** não depende de APIs externas, bancos remotos ou conexão com a internet, rodando diretamente via `streamlit run src/ui/app.py`.
-- **Foco na clareza algorítmica:** reduz código repetitivo de interface gráfica para priorizar a implementação rigorosa das estruturas de dados, métricas em tempo real e visualização imediata de tabelas, pilhas, filas, listas ligadas, mapas de grafos e árvores ASCII.
-- **Integração nativa com testes e análise experimental:** a mesma base de código em Python alimenta a interface interativa, a suíte automatizada em `pytest` e o script de benchmarks `src/game/benchmarks.py`.
+- **Execução 100% local e portátil:** não depende de APIs externas, fontes remotas, bancos remotos ou conexão com a internet, rodando diretamente via `streamlit run src/ui/app.py` com tema claro/escuro alternável em `.streamlit/config.toml`.
+- **Visualização interativa sem perder o foco algorítmico:** permite combinar interatividade nativa (grafos clicáveis com `st.echarts_chart`, replay passo a passo de BFS/DFS, tabuleiro visual de Fila/Pilha/Lista Ligada, Árvore AVL em SVG e ASCII) com métricas em tempo real e código enxuto.
+- **Integração nativa com testes e análise experimental:** a mesma base de código em Python alimenta a interface interativa, a suíte automatizada em `pytest` (incluindo `st.testing.v1.AppTest`) e o script de benchmarks `src/game/benchmarks.py` (que utiliza `matplotlib` para exportar os gráficos em PNG para o relatório).
 
 ### 4.4 Reutilização das Regras do Modo Manual pelo Solver
 
@@ -440,7 +444,7 @@ A integração da `ArvoreAVL` corta drasticamente esse crescimento:
 
 ## 7. Estratégia e Resultados dos Testes
 
-A validação do projeto foi conduzida de forma incremental por sprint em cinco módulos de testes automatizados com `pytest`, cobrindo testes unitários de modelos e estruturas, testes de regras de jogo, testes de integração ponta a ponta (modo manual vs. solver) e **testes de auditoria estática via AST** (`ast.parse` / `ast.walk`) que verificam automaticamente todos os arquivos de `src/` quanto à proibição de `sorted()`, `.sort()`, `collections.deque`, `queue.Queue`, `networkx` e uso indevido de `set`/`dict` ou `list` nativa nas estruturas próprias.
+A validação do projeto foi conduzida de forma incremental por sprint em seis módulos de testes automatizados com `pytest`, cobrindo testes unitários de modelos e estruturas, testes de regras de jogo, testes de integração ponta a ponta (modo manual vs. solver), testes da interface gráfica (`AppTest` + renderizadores claro/escuro) e **testes de auditoria estática via AST** (`ast.parse` / `ast.walk`) que verificam automaticamente todos os arquivos de `src/` quanto à proibição de `sorted()`, `.sort()`, `collections.deque`, `queue.Queue`, `networkx` e uso indevido de `set`/`dict` ou `list` nativa nas estruturas próprias.
 
 ### 7.1 Resumo dos Arquivos de Teste
 
@@ -451,13 +455,14 @@ A validação do projeto foi conduzida de forma incremental por sprint em cinco 
 | `tests/test_fase3.py` | 15 | `Grafo` (vértice isolado, prevenção de vizinhos repetidos, arestas condicionais), `Estado` (normalização canônica e comparabilidade), `buscar_bfs` e `buscar_dfs_recursiva` (destino inalcançável, ciclos, ordem exata em árvore conhecida, controlador injetável), rejeição do atalho bloqueado `A -> F -> H`, revisita ao mesmo vértice com pista distinta, modo manual (bloqueio, energia, reinício) e auditoria AST (sem `networkx`, `Fila` própria na BFS e recursão + marcadores na DFS). |
 | `tests/test_fase4.py` | 14 | `ArvoreAVL` vazia, buscas existente/inexistente, rejeição de duplicados, renderização ASCII (`h` e `FB`), inserções crescentes/decrescentes/mistas, testes dedicados às 4 rotações (`LL`, `RR`, `LR`, `RL`), integração `Estado` + `ControladorVisitadosAVL` + BFS/DFS, desafio interativo e prova completa da `Fase4CofreEstados`, `gerar_demonstracao_tecnica_avl()` e auditoria AST/runtime da AVL. |
 | `tests/test_fase5.py` | 13 | Controlador `Fase1ArquivoEmbaralhado`, topologia e bloqueios dos dois cenários (Padrão 8 vértices e Expandido 14 vértices), integração modo manual vs. BFS/DFS nos dois cenários, auditoria completa da Fase 5 com ordenação própria do relatório (`merge_sort` e `quick_sort` em 3 critérios), conquista dos 5 Selos e reinício independente (RF02), geração de todos os arquivos de `benchmarks.py` e auditoria AST da Sprint 5. |
-| **Total** | **95** | **95 testes aprovados (100% de aprovação)** |
+| `tests/test_ui.py` | 5 | Renderização de visualizações nos temas claro e escuro (tabuleiro Fase 2 vazio e preenchido, barra de energia, AVL vazia/populada/desbalanceada, Raio-X do Estado), especificação ECharts dos mapas Padrão (8v) e Expandido (14v), gráficos comparativos e navegação ponta a ponta da interface Streamlit via `AppTest`. |
+| **Total** | **100** | **100 testes aprovados (100% de aprovação)** |
 
 ### 7.2 Tabela de Cobertura de Casos-Limite
 
 | Categoria / Caso-Limite | Onde é Testado | Comportamento Verificado |
 |---|---|---|
-| Coleção vazia (`[]`, pilha/fila/lista/AVL vazias) | `test_fase1.py`, `test_fase2.py`, `test_fase4.py` | Retorno seguro (`[]`, `None`, `False`, altura `0`, `0` comparações) sem exceções |
+| Coleção vazia (`[]`, pilha/fila/lista/AVL vazias) | `test_fase1.py`, `test_fase2.py`, `test_fase4.py`, `test_ui.py` | Retorno seguro (`[]`, `None`, `False`, altura `0`, `0` comparações e fallback visual amigável na UI) sem exceções |
 | 1 único elemento e reutilização após esvaziar | `test_fase1.py`, `test_fase2.py` | Restauração correta de `_topo`, `_inicio` e `_fim` e integridade na ordenação |
 | Entrada já ordenada e ordem inversa | `test_fase1.py`, `test_fase4.py` | Bubble faz `0` movimentações quando ordenado; Quick não degenera; AVL mantém altura $\le 6$ para 31 chaves ordenadas |
 | Valores duplicados e empates na chave composta | `test_fase1.py`, `test_fase2.py`, `test_fase4.py` | Estabilidade idêntica entre Bubble/Merge/Quick; remoção apenas da 1ª ocorrência na lista; AVL rejeita duplicatas sem alterar nós/rotações |
@@ -465,12 +470,12 @@ A validação do projeto foi conduzida de forma incremental por sprint em cinco 
 | Vértice isolado, destino inalcançável e ciclos | `test_fase3.py` | BFS e DFS encerram sem loop infinito (`encontrou=False` ou caminho válido sem revisitar chaves) |
 | Portas bloqueadas e energia insuficiente | `test_fase3.py`, `test_fase5.py` | Recusa com diagnóstico explícito e rejeição do atalho ilegal `A -> F -> H` / entrada em `N` sem `pista_selo_cofre` |
 | Mesmo vértice com pistas distintas vs. estado equivalente | `test_fase3.py`, `test_fase4.py` | Chaves distintas aceitas na AVL (`F` sem pista vs. `F` com pista); equivalente barrado via `avl.contem` |
-| As 4 rotações de balanceamento (`LL`, `RR`, `LR`, `RL`) | `test_fase4.py` | Contadores unitários exatos, snapshots ASCII antes (`|FB|=2`) e depois (`|FB|<=1`) e `validar_invariantes() == True` |
-| Equivalência Modo Manual vs. Solver e Reinício Independente (RF02) | `test_fase5.py` | Todo passo do solver é aceito em `mover_manual()`; reiniciar uma fase preserva os selos das outras 4 |
+| As 4 rotações de balanceamento (`LL`, `RR`, `LR`, `RL`) | `test_fase4.py`, `test_ui.py` | Contadores unitários exatos, snapshots ASCII/SVG antes (`|FB|=2`) e depois (`|FB|<=1`) e `validar_invariantes() == True` |
+| Equivalência Modo Manual vs. Solver, UI Claro/Escuro e RF02 | `test_fase5.py`, `test_ui.py` | Todo passo do solver é aceito em `mover_manual()`; reiniciar uma fase preserva os selos das outras 4; todas as telas e fases renderizam sem exceção no `AppTest` |
 
 ### 7.3 Saída Resumida Real do `pytest -v`
 
-A execução real da suíte completa no ambiente virtual do projeto produziu **95 testes aprovados em 4,63 segundos**, sem falhas ou alertas de erro:
+A execução real da suíte completa no ambiente virtual do projeto produziu **100 testes aprovados em 28,48 segundos**, sem falhas ou alertas de erro:
 
 ```text
 ============================= test session starts =============================
@@ -480,15 +485,16 @@ rootdir: D:\HOME\urna-logica-veridia
 configfile: pytest.ini
 testpaths: tests
 plugins: anyio-4.16.0
-collecting ... collected 95 items
+collecting ... collected 100 items
 
-tests/test_fase1.py (36 testes) ....................................... PASSED [  1% -  37%]
-tests/test_fase2.py (17 testes) ....................................... PASSED [ 38% -  55%]
-tests/test_fase3.py (15 testes) ....................................... PASSED [ 56% -  71%]
-tests/test_fase4.py (14 testes) ....................................... PASSED [ 72% -  86%]
-tests/test_fase5.py (13 testes) ....................................... PASSED [ 87% - 100%]
+tests/test_fase1.py (36 testes) ....................................... PASSED [  1% -  36%]
+tests/test_fase2.py (17 testes) ....................................... PASSED [ 37% -  53%]
+tests/test_fase3.py (15 testes) ....................................... PASSED [ 54% -  68%]
+tests/test_fase4.py (14 testes) ....................................... PASSED [ 69% -  82%]
+tests/test_fase5.py (13 testes) ....................................... PASSED [ 83% -  95%]
+tests/test_ui.py    ( 5 testes) ....................................... PASSED [ 96% - 100%]
 
-============================= 95 passed in 4.63s ==============================
+============================ 100 passed in 28.48s =============================
 ```
 
 ---
@@ -609,6 +615,7 @@ A tabela abaixo incorpora integralmente todas as interações registradas em [do
 | Antigravity (30/11/2026) | Implementar Sprint 4: `ArvoreAVL` própria (com as 4 rotações LL, RR, LR, RL), integração da AVL ao controle de visitados da BFS/DFS, Fase 4 (O Cofre dos Estados) e testes | Implementação de `NoAVL`, `ArvoreAVL` com métricas de altura/rotações e `renderizar_ascii()`, adaptador de visitados baseado em AVL na busca e bateria de testes da Fase 4 | Auditoria das rotações de balanceamento, validação da chave canônica de estado na AVL e conferência da remoção de estruturas nativas (`set`/`dict`) no controle de visitados | Execução do `pytest tests/test_fase4.py -v` cobrindo as 4 rotações, buscas existente/inexistente e integração com BFS/DFS, além da inspeção da saída ASCII antes e depois das rotações |
 | Antigravity (01/12/2026) | Implementar Sprint 5: Fase 5 (Auditoria Final), interface web em Streamlit, script de benchmarks/gráficos, testes de integração e atualização do `README.md` | Integração das 5 fases, dois cenários de grafo para comparação BFS vs DFS, menu completo em Streamlit (`app.py`), ordenação do relatório final com algoritmo próprio, `benchmarks.py` e `test_fase5.py` | Revisão da separação entre regras de negócio (`src/game/`) e interface (`src/ui/app.py`), conferência dos gráficos/métricas gerados e validação da usabilidade no modo manual e solver | Execução completa do `pytest -v` (incluindo integração manual vs solver), execução de `python -m src.game.benchmarks` e teste prático de ponta a ponta jogando as fases no navegador via `streamlit run src/ui/app.py` |
 | Antigravity (01/12/2026) | Gerar o rascunho completo do Relatório Técnico (`docs/relatorio_tecnico.md`) seguindo as 10 seções obrigatórias do EP com os dados reais do projeto | Estruturação das 10 seções, consolidação das métricas de `docs/resultados/`, inserção da evidência técnica da AVL, resumo do `pytest` e cópia da tabela de uso de IAG | Revisão técnica integral do texto, redação autoral dos trechos marcados com `[REVISÃO DO AUTOR]` (dificuldades, limitações, melhorias e conclusão) e ajustes finais antes da exportação para PDF | Conferência cruzada de todos os valores e gráficos com os arquivos gerados por `benchmarks.py`, verificação ponto a ponto contra o checklist da Seção 19 do enunciado e revisão visual do PDF final |
+| Antigravity (01/12/2026) | Analisar a viabilidade de melhorar o visual e a diversão da interface gráfica sem violar `RULES.md` e implementar tema claro/escuro alternável com visualizações interativas | Diagnóstico de conformidade com `RULES.md` e auditorias AST, criação de tema dual 100% local (`.streamlit/config.toml`), módulo `src/ui/visualizacoes.py` (tabuleiro visual FIFO/LIFO/Lista, mapa interativo ECharts clicável, replay passo a passo de BFS/DFS, árvore AVL em SVG e gráficos comparativos), gamificação em `src/ui/app.py` e testes de UI (`tests/test_ui.py`) | Escolha pelo tema dual claro/escuro alternável, validação de conformidade contra uso de APIs externas/fontes remotas e conferência da manutenção integral das regras de negócio em `src/game/` | Execução da suíte completa `pytest -v` (100/100 testes aprovados, incluindo todas as verificações AST em `src/` e novos testes de UI com `AppTest`) e validação de execução sem alertas/depreciações no Streamlit |
 
 ---
 
@@ -619,7 +626,7 @@ A tabela abaixo incorpora integralmente todas as interações registradas em [do
 - **Modelagem da chave canônica de `Estado` sem estruturas prontas:** garantir que a normalização de `pistas_coletadas` e `portas_liberadas` fosse determinística e comparável diretamente na `ArvoreAVL` sem usar `sorted()` nem `.sort()` exigiu implementar a inserção ordenada lexicográfica própria (`_normalizar_tupla_ordenada`) dentro de `src/models/estado.py`, mantendo o isolamento entre `models/` e `algorithms/`.
 - **Desacoplamento entre modo manual, solver e AVL:** estruturar o projeto para que a Sprint 3 já operasse com um protocolo de visitados (`ControladorVisitados`) permitiu acoplar a `ArvoreAVL` na Sprint 4 sem reescrever `buscar_bfs` nem `buscar_dfs_recursiva`, além de assegurar que `gerar_sucessores()` fosse a única fonte de verdade compartilhada com `mover_manual()`.
 - **Controle de portas assimétricas e evidências visuais da AVL:** na ligação entre setores restritos (`G <-> H`), foi necessário modelar arestas direcionadas assimétricas para que a entrada em `H` exigisse sempre `pista_autenticacao` e a entrada em `G` exigisse sempre `pista_sequencia`. Na `ArvoreAVL`, a captura de *snapshots* ASCII imediatamente antes (`|FB| = 2`) e depois de cada rotação exigiu instrumentação cuidadosa nos métodos de rotação sem impactar a corretude dos ponteiros.
-- **Equilíbrio entre interface rica e execução 100% local:** De uma visão técnica, tudo o que foi especificado foi implementado perfeitamente; contudo, utilizar Streamlit deixou o jogo com um aspecto mais engessado e puramente objetivo. Talvez o uso de outra interface gráfica trouxesse mais dinamismo e uma aparência mais agradável ao usuário.
+- **Equilíbrio entre interface rica e execução 100% local:** De uma visão técnica, tudo o que foi especificado foi implementado perfeitamente; contudo, na primeira versão em Streamlit o jogo ficou com um aspecto mais engessado e puramente objetivo. Em uma iteração subsequente de refinamento de UI (respeitando integralmente `RULES.md`), o visual foi elevado com tema dual claro/escuro local (`.streamlit/config.toml`), tabuleiro gráfico na Fase 2, mapa clicável em ECharts com replay passo a passo de BFS/DFS na Fase 3 e Árvore AVL em SVG na Fase 4 — embora uma *engine* dedicada de jogos ainda pudesse trazer animações contínuas ainda mais fluidas.
 
 ### 10.2 Limitações Conhecidas
 
@@ -633,10 +640,10 @@ A tabela abaixo incorpora integralmente todas as interações registradas em [do
 - Implementar **Busca de Custo Uniforme (Dijkstra)** com *heap* binário próprio (fila de prioridade) e **Busca A\*** com heurística admissível para encontrar rotas de **custo mínimo de energia** em grafos ponderados, comparando-as com BFS e DFS.
 - Estender o controle de visitados para suportar poda sensível à energia (reabrir um estado apenas se revisitado com `energia_restante` estritamente maior) em mapas de orçamento crítico.
 - Adicionar operação completa de **remoção com rebalanceamento** na `ArvoreAVL`, ampliando seu reaproveitamento para cenários dinâmicos.
-- Permitir importação/exportação de mapas customizados em JSON e adicionar animação passo a passo da expansão da fronteira da BFS/DFS diretamente sobre o grafo na interface Streamlit.
+- Permitir importação/exportação de mapas customizados em JSON e evoluir o replay passo a passo da interface para animação contínua temporizada (play/pause) das operações de ordenação e busca.
 
 ### 10.4 Conclusão
 
-O desenvolvimento do **Urna Lógica: O Enigma da Eleição de Verídia (2042)** demonstrou, na prática, como a escolha adequada de estruturas de dados e algoritmos determina diretamente a corretude, a escalabilidade e a clareza de um sistema de resolução de problemas. Todas as estruturas exigidas (`Pilha`, `Fila`, `ListaDuplamenteLigada`, `Grafo` e `ArvoreAVL`) e os algoritmos centrais (`Bubble Sort`, `Merge Sort`, `Quick Sort`, `BFS` e `DFS Recursiva`) foram implementados do zero em arquitetura modular, validados por **95 testes automatizados** (incluindo auditoria AST) e avaliados experimentalmente com `seed = 2042` em cenários de complexidade crescente, confirmando integralmente a aderência entre a teoria assintótica (Big-O) e os resultados empíricos.
+O desenvolvimento do **Urna Lógica: O Enigma da Eleição de Verídia (2042)** demonstrou, na prática, como a escolha adequada de estruturas de dados e algoritmos determina diretamente a corretude, a escalabilidade e a clareza de um sistema de resolução de problemas. Todas as estruturas exigidas (`Pilha`, `Fila`, `ListaDuplamenteLigada`, `Grafo` e `ArvoreAVL`) e os algoritmos centrais (`Bubble Sort`, `Merge Sort`, `Quick Sort`, `BFS` e `DFS Recursiva`) foram implementados do zero em arquitetura modular, validados por **100 testes automatizados** (incluindo auditoria AST e testes de interface) e avaliados experimentalmente com `seed = 2042` em cenários de complexidade crescente, confirmando integralmente a aderência entre a teoria assintótica (Big-O) e os resultados empíricos.
 
 Ver os conceitos aprendidos em sala de aula aplicados a um programa dá uma dimensão real de que absorvemos um grande conteúdo e de que esses conceitos não ficam somente na base teórica, mas possuem aplicação prática. Mesmo utilizando uma IAG para auxiliar no desenvolvimento, revisar o que ela produziu e manter as regras preestabelecidas faz com que o conhecimento se firme ainda mais — foi uma ótima experiência.

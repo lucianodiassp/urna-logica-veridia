@@ -3,11 +3,12 @@
 Responsabilidades desta camada (estritamente apresentação):
 - Renderizar o Menu Inicial obrigatório (RF01): Jogar, Resolver (Solver),
   Instruções, Resultados/Métricas e Sair.
-- Exibir o progresso dos 5 Selos de Auditoria e permitir navegar ou reiniciar
-  qualquer fase individualmente sem reiniciar o jogo inteiro (RF02).
+- Exibir o progresso dos 5 Selos de Auditoria com feedback visual e permitir
+  navegar ou reiniciar qualquer fase individualmente sem reiniciar o jogo inteiro (RF02).
 - Visualizar em tempo real as estruturas próprias (registros, Fila, Pilha,
-  Lista Ligada, Grafo, Árvore AVL) acionando exclusivamente os controladores
-  em `src/game/`.
+  Lista Ligada, Grafo interativo, Árvore AVL em SVG/ASCII) acionando exclusivamente
+  os controladores em `src/game/`.
+- Operar 100% localmente, adaptando-se automaticamente ao tema claro/escuro nativo.
 """
 
 from __future__ import annotations
@@ -21,13 +22,11 @@ _RAIZ_PROJETO = Path(__file__).resolve().parents[2]
 if str(_RAIZ_PROJETO) not in sys.path:
     sys.path.insert(0, str(_RAIZ_PROJETO))
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import streamlit as st
 
 from src.algorithms.busca import ControladorVisitadosAVL, ResultadoBusca
 from src.game.fase1 import ALGORITMOS_ORDENACAO, CRITERIOS_ORDENACAO
+from src.game.fase3 import ENERGIA_INICIAL_PADRAO
 from src.game.fase4 import (
     criar_configuracoes_desafio_fase4,
     gerar_demonstracao_tecnica_avl,
@@ -40,7 +39,18 @@ from src.game.fase5 import (
     RelatorioAuditoriaFinal,
 )
 from src.models.estado import Estado
+from src.structures.avl import ArvoreAVL
 from src.structures.grafo import Grafo
+from src.ui.visualizacoes import (
+    construir_arvore_desbalanceada_visual,
+    construir_graficos_busca_echarts,
+    construir_graficos_ordenacao_echarts,
+    construir_opcao_mapa_veridia,
+    renderizar_arvore_avl_svg,
+    renderizar_barra_energia_html,
+    renderizar_raio_x_estado_html,
+    renderizar_tabuleiro_fase2_html,
+)
 
 POSICOES_MAPA_PADRAO: dict[str, tuple[float, float]] = {
     "A": (0.0, 1.0),
@@ -70,28 +80,52 @@ POSICOES_MAPA_EXPANDIDO: dict[str, tuple[float, float]] = {
     "N": (8.1, 1.5),
 }
 
-FASES_JOGO: tuple[tuple[str, str], ...] = (
-    ("fase1", "Fase 1 — O Arquivo Embaralhado (Ordenação)"),
-    ("fase2", "Fase 2 — A Central de Triagem (Fila, Pilha, Lista Ligada)"),
-    ("fase3", "Fase 3 — O Mapa das Seções (Grafo + BFS/DFS)"),
-    ("fase4", "Fase 4 — O Cofre dos Estados (Árvore AVL)"),
-    ("fase5", "Fase 5 — A Auditoria Final (Integração e Cenários)"),
+FASES_JOGO: tuple[tuple[str, str, str], ...] = (
+    ("fase1", "F1 · Arquivo", "Fase 1 — O Arquivo Embaralhado (Ordenação)"),
+    ("fase2", "F2 · Triagem", "Fase 2 — A Central de Triagem (Fila, Pilha, Lista Ligada)"),
+    ("fase3", "F3 · Mapa", "Fase 3 — O Mapa das Seções (Grafo + BFS/DFS)"),
+    ("fase4", "F4 · Cofre AVL", "Fase 4 — O Cofre dos Estados (Árvore AVL)"),
+    ("fase5", "F5 · Auditoria", "Fase 5 — A Auditoria Final (Integração e Cenários)"),
+)
+
+OPCOES_MENU: tuple[tuple[str, str], ...] = (
+    ("Jogar", ":material/sports_esports: Jogar"),
+    ("Resolver (Solver)", ":material/hub: Resolver (Solver)"),
+    ("Instruções", ":material/menu_book: Instruções"),
+    ("Resultados/Métricas", ":material/analytics: Resultados e Métricas"),
+    ("Sair", ":material/logout: Sair"),
 )
 
 
 # ---------------------------------------------------------------------------
-# Inicialização de Sessão e Feedback Visual
+# Inicialização de Sessão, Tema e Feedback Gamificado
 # ---------------------------------------------------------------------------
 
 
+def _eh_modo_escuro() -> bool:
+    """Detecta o tema ativo (claro/escuro) a partir do contexto nativo do Streamlit."""
+    try:
+        return st.context.theme.type == "dark"
+    except Exception:
+        return False
+
+
 def _obter_motor() -> GerenciadorSessaoJogo:
-    """Obtém ou inicializa o motor do jogo na sessão do Streamlit."""
+    """Obtém ou inicializa o motor do jogo e metadados de apresentação na sessão."""
     if "motor_veridia" not in st.session_state:
         st.session_state["motor_veridia"] = GerenciadorSessaoJogo(seed_padrao=2042)
     if "feedback_fase" not in st.session_state:
         st.session_state["feedback_fase"] = {}
     if "sessao_encerrada" not in st.session_state:
         st.session_state["sessao_encerrada"] = False
+    if "fase_ativa" not in st.session_state:
+        st.session_state["fase_ativa"] = "fase1"
+    if "selos_celebrados" not in st.session_state:
+        st.session_state["selos_celebrados"] = []
+    if "f3_mapa_rev" not in st.session_state:
+        st.session_state["f3_mapa_rev"] = 0
+    if "f1_palpite_resultado" not in st.session_state:
+        st.session_state["f1_palpite_resultado"] = None
     return st.session_state["motor_veridia"]
 
 
@@ -105,234 +139,271 @@ def _exibir_feedback(chave: str) -> None:
         return
     sucesso, mensagem = feedback
     if sucesso:
-        st.success(mensagem)
+        st.success(mensagem, icon=":material/check_circle:")
     else:
-        st.error(mensagem)
+        st.error(mensagem, icon=":material/error:")
+
+
+def _celebrar_novos_selos(motor: GerenciadorSessaoJogo) -> None:
+    """Dispara notificações leves (toast/balloons) apenas na primeira conquista de cada selo."""
+    celebrados: list[str] = st.session_state.setdefault("selos_celebrados", [])
+    for item in motor.obter_selos():
+        chave_selo = str(item["selo"])
+        if item["conquistado"] and chave_selo not in celebrados:
+            celebrados.append(chave_selo)
+            st.toast(
+                f"Selo conquistado: {chave_selo} ({item['fase']})!",
+                icon=":material/verified:",
+            )
+
+    if motor.total_selos_conquistados() == 5 and "CAMPANHA_COMPLETA" not in celebrados:
+        celebrados.append("CAMPANHA_COMPLETA")
+        st.balloons()
+        st.toast(
+            "Auditoria completa! Você conquistou todos os 5 Selos de Verídia (2042)!",
+            icon=":material/workspace_premium:",
+        )
+
+
+def _limpar_celebracao_fase(codigo_fase: str) -> None:
+    """Permite celebrar novamente o selo de uma fase caso ela seja reiniciada."""
+    mapa_selo = {
+        "fase1": "Selo 1 — Integridade dos Registros",
+        "fase2": "Selo 2 — Trilha de Custódia",
+        "fase3": "Selo 3 — Navegação das Seções",
+        "fase4": "Selo 4 — Cofre dos Estados (AVL)",
+        "fase5": "Selo 5 — Auditoria Final de Verídia",
+    }
+    celebrados: list[str] = st.session_state.get("selos_celebrados", [])
+    alvo = mapa_selo.get(codigo_fase)
+    if alvo and alvo in celebrados:
+        celebrados.remove(alvo)
+    if "CAMPANHA_COMPLETA" in celebrados:
+        celebrados.remove("CAMPANHA_COMPLETA")
 
 
 # ---------------------------------------------------------------------------
-# Utilitários Visuais (Grafo em Matplotlib sem networkx + Árvore de Busca)
+# Utilitários de Apresentação (Replay de Busca + Detalhes BFS/DFS)
 # ---------------------------------------------------------------------------
 
 
-def _desenhar_grafo_veridia(
+@st.fragment
+def _renderizar_replay_busca(
+    chave_unica: str,
+    titulo: str,
     grafo: Grafo,
     posicoes: dict[str, tuple[float, float]],
-    posicao_atual: str | None = None,
-    caminho_destaque: list[str] | None = None,
-    destino_final: str | None = None,
-    titulo: str = "Mapa das Seções de Verídia (2042)",
-) -> Any:
-    """Desenha o grafo próprio de Verídia com matplotlib (sem usar networkx)."""
-    fig, ax = plt.subplots(figsize=(8.4, 4.4), dpi=130)
-    fig.patch.set_facecolor("#F8FAFC")
-    ax.set_facecolor("#F8FAFC")
-
-    pares_caminho: list[tuple[str, str]] = []
-    if caminho_destaque and len(caminho_destaque) >= 2:
-        for idx in range(len(caminho_destaque) - 1):
-            pares_caminho.append((caminho_destaque[idx], caminho_destaque[idx + 1]))
-
-    arestas_desenhadas: list[tuple[str, str]] = []
-    for aresta in grafo.listar_arestas():
-        if aresta.origem not in posicoes or aresta.destino not in posicoes:
-            continue
-        par_ordenado = (
-            (aresta.origem, aresta.destino)
-            if aresta.origem <= aresta.destino
-            else (aresta.destino, aresta.origem)
-        )
-        eh_no_caminho = (
-            (aresta.origem, aresta.destino) in pares_caminho
-            or (aresta.destino, aresta.origem) in pares_caminho
-        )
-        if par_ordenado in arestas_desenhadas and not eh_no_caminho:
-            continue
-        arestas_desenhadas.append(par_ordenado)
-
-        x1, y1 = posicoes[aresta.origem]
-        x2, y2 = posicoes[aresta.destino]
-        bloqueada = aresta.condicao_pista is not None
-
-        if eh_no_caminho:
-            cor = "#16A34A"
-            estilo = "-"
-            largura = 3.0
-            zorder = 3
-        elif bloqueada:
-            cor = "#DC2626"
-            estilo = "--"
-            largura = 1.8
-            zorder = 2
-        else:
-            cor = "#64748B"
-            estilo = "-"
-            largura = 1.4
-            zorder = 1
-
-        ax.plot([x1, x2], [y1, y2], color=cor, linestyle=estilo, linewidth=largura, zorder=zorder)
-        mx, my = (x1 + x2) / 2.0, (y1 + y2) / 2.0
-        rotulo_aresta = f"{aresta.custo_energia}" + (" [P]" if bloqueada else "")
-        ax.text(
-            mx,
-            my,
-            rotulo_aresta,
-            fontsize=7.5,
-            color="#991B1B" if bloqueada else "#334155",
-            ha="center",
-            va="center",
-            bbox={"boxstyle": "round,pad=0.15", "facecolor": "#FFFFFF", "edgecolor": "none", "alpha": 0.85},
-            zorder=4,
-        )
-
-    for vid in grafo.listar_vertices():
-        if vid not in posicoes:
-            continue
-        vertice = grafo.obter_vertice(vid)
-        x, y = posicoes[vid]
-        tem_pista = vertice is not None and vertice.pista_disponivel is not None
-
-        if vid == posicao_atual:
-            cor_no = "#2563EB"
-            borda = "#1E3A8A"
-        elif vid == destino_final:
-            cor_no = "#0F766E"
-            borda = "#134E4A"
-        elif tem_pista:
-            cor_no = "#D97706"
-            borda = "#92400E"
-        elif caminho_destaque and vid in caminho_destaque:
-            cor_no = "#22C55E"
-            borda = "#166534"
-        else:
-            cor_no = "#334155"
-            borda = "#0F172A"
-
-        ax.scatter([x], [y], s=540, color=cor_no, edgecolors=borda, linewidths=2.0, zorder=5)
-        ax.text(
-            x,
-            y,
-            vid,
-            color="#FFFFFF",
-            fontsize=10.5,
-            fontweight="bold",
-            ha="center",
-            va="center",
-            zorder=6,
-        )
-        nome_curto = vertice.nome if vertice is not None else vid
-        sub = f"\n({vertice.pista_disponivel})" if tem_pista and vertice is not None else ""
-        ax.text(
-            x,
-            y - 0.30,
-            f"{nome_curto}{sub}",
-            fontsize=7.0,
-            color="#1E293B",
-            ha="center",
-            va="top",
-            zorder=6,
-        )
-
-    ax.set_title(titulo, fontsize=11, fontweight="bold", color="#0F172A", pad=10)
-    ax.set_xlabel(
-        "Legenda: Azul=Posição Atual | Âmbar=Vértice com Pista | Verde-Escuro=Destino | "
-        "Linha Tracejada [P]=Porta com Condição | Linha Verde=Caminho",
-        fontsize=7.5,
-        color="#475569",
-    )
-    ax.set_xticks([])
-    ax.set_yticks([])
-    for spine in ax.spines.values():
-        spine.set_visible(False)
-    ax.margins(0.14)
-    fig.tight_layout()
-    return fig
-
-
-def _renderizar_detalhes_busca(
-    titulo: str,
+    destino_final: str,
     resultado: ResultadoBusca,
     ctrl_avl: ControladorVisitadosAVL,
 ) -> None:
-    """Exibe métricas, caminho, ordem de visita e árvore de busca de BFS/DFS."""
-    st.markdown(f"#### {titulo}")
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Solução", "Encontrada" if resultado.encontrou else "Não encontrada")
-    c2.metric("Passos / Custo", f"{max(0, len(resultado.caminho_vertices) - 1)} / {resultado.custo_total}")
-    c3.metric("Estados Visitados", resultado.estados_visitados)
-    c4.metric("Tempo (ms)", f"{resultado.tempo_ms:.3f}")
+    """Exibe mapa com replay passo a passo da exploração, métricas e inspeção técnica."""
+    modo_escuro = _eh_modo_escuro()
+    ordem = resultado.ordem_visita
+    total_passos = max(1, len(ordem))
 
-    c5, c6, c7, c8 = st.columns(4)
-    c5.metric("Máx. Fila / Pilha", resultado.tamanho_max_estrutura)
-    c6.metric("Repetidos Evitados", resultado.estados_repetidos_evitados)
-    c7.metric("Altura da AVL", resultado.avl_altura)
-    c8.metric("Rotações da AVL", resultado.avl_total_rotacoes)
-
-    if resultado.encontrou:
-        st.info(f"**Caminho encontrado:** `{' -> '.join(resultado.caminho_vertices)}`")
-    else:
-        st.warning("Nenhum caminho válido foi encontrado com a energia atual.")
-
-    with st.expander("Ver Ordem de Visita e Árvore de Busca", expanded=False):
-        st.markdown("**Ordem de visita dos estados:**")
-        linhas_ordem = [
-            f"{idx + 1:02d}. {est.chave_textual()} (energia={est.energia_restante}, custo={est.custo_acumulado})"
-            for idx, est in enumerate(resultado.ordem_visita)
-        ]
-        st.code("\n".join(linhas_ordem), language="text")
-
-        st.markdown("**Árvore de Busca (estado <- pai [ação]):**")
-        linhas_arvore: list[str] = []
-        for est, (pai, acao) in resultado.arvore_busca.items():
-            if pai is None:
-                linhas_arvore.append(f"RAIZ: {est.chave_textual()}")
+    with st.container(border=True):
+        c_head, c_badge = st.columns([4, 1], vertical_alignment="center")
+        with c_head:
+            st.subheader(titulo)
+        with c_badge:
+            if resultado.encontrou:
+                st.badge("Solução encontrada", icon=":material/check_circle:", color="green")
             else:
-                linhas_arvore.append(f"{est.chave_textual()}  <-  {pai.chave_textual()}  [{acao}]")
-        st.code("\n".join(linhas_arvore), language="text")
+                st.badge("Sem solução", icon=":material/cancel:", color="red")
 
-        st.markdown("**Árvore AVL de Estados Visitados (ASCII):**")
-        st.code(ctrl_avl.renderizar_ascii(), language="text")
+        with st.grid(4):
+            st.metric(
+                "Passos / Custo",
+                f"{max(0, len(resultado.caminho_vertices) - 1)} / {resultado.custo_total}",
+                border=True,
+            )
+            st.metric("Estados visitados", resultado.estados_visitados, border=True)
+            st.metric("Repetidos evitados", resultado.estados_repetidos_evitados, border=True)
+            st.metric("Tempo (ms)", f"{resultado.tempo_ms:.3f}", border=True)
+            st.metric("Máx. Fila / Pilha", resultado.tamanho_max_estrutura, border=True)
+            st.metric("Nós na AVL", resultado.avl_nos, border=True)
+            st.metric("Altura da AVL", resultado.avl_altura, border=True)
+            st.metric("Rotações da AVL", resultado.avl_total_rotacoes, border=True)
+
+        if resultado.encontrou:
+            st.info(
+                f"Rota validada: `{' → '.join(resultado.caminho_vertices)}`",
+                title="Caminho encontrado pelo solver real",
+                icon=":material/route:",
+            )
+        else:
+            st.warning(
+                "Nenhum caminho válido foi encontrado com a energia atual.",
+                icon=":material/warning:",
+            )
+
+        # Replay interativo passo a passo sobre `ordem_visita`
+        if ordem:
+            chave_passo = f"replay_passo_{chave_unica}"
+            if chave_passo not in st.session_state:
+                st.session_state[chave_passo] = total_passos
+            if st.session_state[chave_passo] > total_passos:
+                st.session_state[chave_passo] = total_passos
+
+            st.markdown("##### :material/play_circle: Replay passo a passo da exploração")
+            col_ctrl1, col_ctrl2, col_ctrl3, col_slider = st.columns(
+                [1, 1, 1, 4],
+                vertical_alignment="bottom",
+            )
+            if col_ctrl1.button(
+                "Início",
+                icon=":material/first_page:",
+                key=f"btn_ini_{chave_unica}",
+                width="stretch",
+            ):
+                st.session_state[chave_passo] = 1
+            if col_ctrl2.button(
+                "Anterior",
+                icon=":material/chevron_left:",
+                key=f"btn_ant_{chave_unica}",
+                width="stretch",
+            ):
+                st.session_state[chave_passo] = max(1, st.session_state[chave_passo] - 1)
+            if col_ctrl3.button(
+                "Próximo",
+                icon=":material/chevron_right:",
+                key=f"btn_prox_{chave_unica}",
+                width="stretch",
+            ):
+                st.session_state[chave_passo] = min(
+                    total_passos,
+                    st.session_state[chave_passo] + 1,
+                )
+
+            passo_atual = col_slider.slider(
+                "Passo da busca (ordem de expansão real)",
+                min_value=1,
+                max_value=total_passos,
+                key=chave_passo,
+            )
+
+            estado_foco = ordem[passo_atual - 1]
+            visitados_ate_passo = [e.posicao_atual for e in ordem[:passo_atual]]
+            mostrar_caminho_final = (passo_atual == total_passos) and resultado.encontrou
+
+            pistas_foco = ", ".join(estado_foco.pistas_coletadas) or "nenhuma"
+            st.caption(
+                f"Passo **{passo_atual}/{total_passos}** — Expandindo vértice "
+                f"`{estado_foco.posicao_atual}` | Pistas: `{pistas_foco}` | "
+                f"Energia restante: `{estado_foco.energia_restante}` | "
+                f"Custo acumulado: `{estado_foco.custo_acumulado}`"
+            )
+
+            opt_mapa, _ = construir_opcao_mapa_veridia(
+                grafo=grafo,
+                posicoes=posicoes,
+                modo_escuro=modo_escuro,
+                posicao_atual=estado_foco.posicao_atual,
+                caminho_destaque=resultado.caminho_vertices if mostrar_caminho_final else None,
+                destino_final=destino_final,
+                pistas_coletadas=estado_foco.pistas_coletadas,
+                vertices_visitados_replay=visitados_ate_passo,
+                selecionavel=False,
+            )
+            st.echarts_chart(
+                opt_mapa,
+                height=380,
+                key=f"echarts_replay_{chave_unica}",
+                alt=f"Mapa interativo do replay de {titulo} no passo {passo_atual}",
+            )
+
+        with st.expander("Inspecionar ordem de visita, árvore de busca e AVL", icon=":material/account_tree:"):
+            aba_ordem, aba_arvore, aba_avl_svg, aba_avl_txt = st.tabs(
+                ["Ordem de visita", "Árvore de busca", "AVL (Gráfica)", "AVL (ASCII)"]
+            )
+            with aba_ordem:
+                linhas_ordem = [
+                    f"{idx + 1:02d}. {est.chave_textual()} "
+                    f"(energia={est.energia_restante}, custo={est.custo_acumulado})"
+                    for idx, est in enumerate(resultado.ordem_visita)
+                ]
+                st.code("\n".join(linhas_ordem), language="text")
+            with aba_arvore:
+                linhas_arvore: list[str] = []
+                for est, (pai, acao) in resultado.arvore_busca.items():
+                    if pai is None:
+                        linhas_arvore.append(f"RAIZ: {est.chave_textual()}")
+                    else:
+                        linhas_arvore.append(
+                            f"{est.chave_textual()}  <-  {pai.chave_textual()}  [{acao}]"
+                        )
+                st.code("\n".join(linhas_arvore), language="text")
+            with aba_avl_svg:
+                st.html(
+                    renderizar_arvore_avl_svg(
+                        ctrl_avl.arvore.raiz,
+                        modo_escuro=modo_escuro,
+                        titulo=f"Árvore AVL de estados visitados ({ctrl_avl.tamanho} nós, h={ctrl_avl.altura})",
+                    )
+                )
+            with aba_avl_txt:
+                st.code(ctrl_avl.renderizar_ascii(), language="text")
 
 
 # ---------------------------------------------------------------------------
-# Barra Lateral — Menu Inicial (RF01) e 5 Selos de Auditoria
+# Barra Lateral — Menu Inicial (RF01) e HUD dos 5 Selos de Auditoria
 # ---------------------------------------------------------------------------
 
 
 def _renderizar_barra_lateral(motor: GerenciadorSessaoJogo) -> str:
     with st.sidebar:
-        st.title("Urna Lógica")
+        st.title(":material/how_to_vote: Urna Lógica")
         st.caption("O Enigma da Eleição de Verídia (2042)")
-        st.divider()
 
-        st.subheader("Menu Inicial")
+        st.subheader("Menu inicial")
+        mapa_rotulos = {chave: rotulo for chave, rotulo in OPCOES_MENU}
         menu_escolhido = st.radio(
             "Navegação principal",
-            options=[
-                "Jogar",
-                "Resolver (Solver)",
-                "Instruções",
-                "Resultados/Métricas",
-                "Sair",
-            ],
+            options=[chave for chave, _ in OPCOES_MENU],
+            format_func=lambda k: mapa_rotulos[k],
             label_visibility="collapsed",
+            key="menu_principal_veridia",
         )
 
-        st.divider()
         selos = motor.obter_selos()
         conquistados = motor.total_selos_conquistados()
-        st.subheader(f"Selos de Auditoria ({conquistados}/5)")
-        st.progress(conquistados / 5.0)
-        for item in selos:
-            icone = "[OK]" if item["conquistado"] else "[  ]"
-            st.markdown(f"`{icone}` **{item['selo']}**")
 
-        st.divider()
-        if st.button("Reiniciar Jogo Completo", use_container_width=True):
+        with st.container(border=True):
+            st.markdown(f"**Selos de auditoria ({conquistados}/5)**")
+            st.progress(conquistados / 5.0)
+            for item in selos:
+                if item["conquistado"]:
+                    st.badge(
+                        item["selo"],
+                        icon=":material/verified:",
+                        color="green",
+                    )
+                else:
+                    st.badge(
+                        item["selo"],
+                        icon=":material/lock:",
+                        color="gray",
+                    )
+
+        st.caption(
+            ":material/contrast: Alterne entre **Claro** e **Escuro** no menu "
+            "superior direito (`⋮` → *Settings* → *Theme*)."
+        )
+
+        if st.button(
+            "Reiniciar jogo completo",
+            icon=":material/restart_alt:",
+            width="stretch",
+            key="btn_reset_global",
+        ):
             ok, msg = motor.reiniciar_jogo_completo()
             st.session_state["feedback_fase"] = {}
             st.session_state["sessao_encerrada"] = False
-            st.toast(msg if ok else "Falha ao reiniciar.")
+            st.session_state["selos_celebrados"] = []
+            st.session_state["f3_mapa_rev"] = st.session_state.get("f3_mapa_rev", 0) + 1
+            st.session_state["f1_palpite_resultado"] = None
+            st.toast(msg if ok else "Falha ao reiniciar.", icon=":material/restart_alt:")
             st.rerun()
 
     return menu_escolhido
@@ -343,25 +414,59 @@ def _renderizar_barra_lateral(motor: GerenciadorSessaoJogo) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _formatar_tabela_registros_com_badges(
+    linhas: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Converte o campo Status em lista de 1 elemento para renderização em badges coloridos."""
+    return [
+        {
+            "ID": linha["ID"],
+            "Zona": linha["Zona"],
+            "Seção": linha["Seção"],
+            "Opção": linha["Opção"],
+            "Horário": linha["Horário"],
+            "Status": [linha["Status"]],
+        }
+        for linha in linhas
+    ]
+
+
 def _renderizar_fase1(motor: GerenciadorSessaoJogo) -> None:
     fase1 = motor.fase1
-    col_tit, col_btn = st.columns([4, 1])
+    modo_escuro = _eh_modo_escuro()
+
+    col_tit, col_dica, col_btn = st.columns([5, 1.5, 1.5], vertical_alignment="center")
     with col_tit:
-        st.header("Fase 1: O Arquivo Embaralhado")
+        st.header(":material/sort: Fase 1: O Arquivo Embaralhado")
         st.caption(
             "Gere lotes determinísticos com `seed` fixa e ordene os registros fictícios "
-            "utilizando Bubble Sort, Merge Sort ou Quick Sort próprios."
+            "com Bubble Sort, Merge Sort ou Quick Sort próprios."
         )
+    with col_dica:
+        with st.popover("Dica", icon=":material/lightbulb:", width="stretch"):
+            st.markdown(
+                "- **Bubble Sort**: $O(n^2)$, simples mas cresce rápido em comparações.\n"
+                "- **Merge Sort**: $O(n \\log n)$ garantido e estável em empates.\n"
+                "- **Quick Sort**: muito rápido na prática com poucas movimentações.\n\n"
+                "Experimente aumentar o tamanho do lote para `200` ou `500` e comparar os três!"
+            )
     with col_btn:
-        if st.button("Reiniciar Fase 1", key="reset_f1", use_container_width=True):
+        if st.button(
+            "Reiniciar",
+            icon=":material/refresh:",
+            key="reset_f1",
+            width="stretch",
+        ):
             ok, msg = motor.reiniciar_fase("fase1")
+            _limpar_celebracao_fase("fase1")
+            st.session_state["f1_palpite_resultado"] = None
             _definir_feedback("fase1", ok, msg)
             st.rerun()
 
     _exibir_feedback("fase1")
 
     with st.container(border=True):
-        c1, c2, c3, c4 = st.columns(4)
+        c1, c2, c3, c4 = st.columns(4, vertical_alignment="bottom")
         seed_input = c1.number_input("Seed determinística", value=int(fase1.seed), step=1)
         qtd_input = c2.number_input(
             "Registros no lote",
@@ -385,271 +490,565 @@ def _renderizar_fase1(motor: GerenciadorSessaoJogo) -> None:
             format_func=lambda k: ALGORITMOS_ORDENACAO[k][0],
         )
 
+        # Mini-desafio lúdico: palpite antes do comparativo
+        palpite = st.segmented_control(
+            "Palpite do auditor (opcional): qual algoritmo fará menos comparações ao comparar os 3?",
+            options=["Bubble Sort", "Merge Sort", "Quick Sort"],
+            key="f1_palpite_alg",
+        )
+
         b1, b2, b3 = st.columns(3)
-        if b1.button("Gerar / Embaralhar Lote", use_container_width=True):
+        if b1.button(
+            "Gerar / embaralhar lote",
+            icon=":material/shuffle:",
+            width="stretch",
+        ):
             ok, msg = fase1.gerar_novo_lote(int(qtd_input), int(seed_input))
+            st.session_state["f1_palpite_resultado"] = None
             _definir_feedback("fase1", ok, msg)
             st.rerun()
-        if b2.button("Ordenar Lote", type="primary", use_container_width=True):
+        if b2.button(
+            "Ordenar lote",
+            icon=":material/play_arrow:",
+            type="primary",
+            width="stretch",
+        ):
             if int(qtd_input) != fase1.quantidade or int(seed_input) != fase1.seed:
                 fase1.gerar_novo_lote(int(qtd_input), int(seed_input))
             ok, msg, _ = fase1.ordenar(algoritmo=alg_sel, criterio=criterio_sel)
             _definir_feedback("fase1", ok, msg)
             st.rerun()
-        if b3.button("Comparar Bubble x Merge x Quick", use_container_width=True):
+        if b3.button(
+            "Comparar Bubble × Merge × Quick",
+            icon=":material/leaderboard:",
+            width="stretch",
+        ):
             if int(qtd_input) != fase1.quantidade or int(seed_input) != fase1.seed:
                 fase1.gerar_novo_lote(int(qtd_input), int(seed_input))
-            ok, msg, _ = fase1.comparar_todos_algoritmos(criterio=criterio_sel)
+            ok, msg, resultados = fase1.comparar_todos_algoritmos(criterio=criterio_sel)
+            if ok and palpite and resultados:
+                melhor = resultados[0]
+                for r in resultados[1:]:
+                    if r.comparacoes < melhor.comparacoes:
+                        melhor = r
+                nome_melhor = ALGORITMOS_ORDENACAO[melhor.algoritmo][0]
+                acertou = palpite == nome_melhor
+                st.session_state["f1_palpite_resultado"] = (
+                    acertou,
+                    palpite,
+                    nome_melhor,
+                    melhor.comparacoes,
+                )
             _definir_feedback("fase1", ok, msg)
             st.rerun()
+
+    palpite_res = st.session_state.get("f1_palpite_resultado")
+    if palpite_res is not None:
+        acertou, palpite_dado, nome_vencedor, min_comp = palpite_res
+        if acertou:
+            st.success(
+                f"Acertou o palpite! **{nome_vencedor}** venceu com apenas **{min_comp}** comparações.",
+                icon=":material/emoji_events:",
+            )
+        else:
+            st.info(
+                f"Seu palpite foi **{palpite_dado}**, mas neste lote quem fez menos comparações "
+                f"foi **{nome_vencedor}** (**{min_comp}** comparações).",
+                icon=":material/insights:",
+            )
 
     resumo = fase1.obter_resumo()
     ultimo = resumo["ultimo_resultado"]
     if ultimo is not None:
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Algoritmo", ALGORITMOS_ORDENACAO[ultimo["algoritmo"]][0])
-        m2.metric("Tempo (ms)", f"{ultimo['tempo_ms']:.3f}")
-        m3.metric("Comparações", ultimo["comparacoes"])
-        m4.metric("Movimentações", ultimo["movimentacoes"])
+        with st.grid(4):
+            st.metric("Algoritmo", ALGORITMOS_ORDENACAO[ultimo["algoritmo"]][0], border=True)
+            st.metric("Tempo (ms)", f"{ultimo['tempo_ms']:.3f}", border=True)
+            st.metric("Comparações", ultimo["comparacoes"], border=True)
+            st.metric("Movimentações", ultimo["movimentacoes"], border=True)
+
+    graficos_ord = construir_graficos_ordenacao_echarts(
+        resumo["historico_execucoes"],
+        modo_escuro=modo_escuro,
+    )
+    if graficos_ord is not None:
+        opt_ops, opt_tempo = graficos_ord
+        g1, g2 = st.columns(2)
+        with g1:
+            with st.container(border=True):
+                st.markdown("**Comparações × Movimentações (último lote por algoritmo)**")
+                st.echarts_chart(
+                    opt_ops,
+                    height=260,
+                    alt="Gráfico de barras comparando comparações e movimentações entre os algoritmos de ordenação",
+                )
+        with g2:
+            with st.container(border=True):
+                st.markdown("**Tempo de execução (ms)**")
+                st.echarts_chart(
+                    opt_tempo,
+                    height=260,
+                    alt="Gráfico de barras comparando o tempo em milissegundos dos algoritmos de ordenação",
+                )
+
+    col_cfg_reg = {
+        "Status": st.column_config.MultiselectColumn(
+            "Status",
+            options=["CONFERIDO", "PENDENTE", "DIVERGENTE"],
+            color=["green", "orange", "red"],
+        ),
+    }
 
     col_emb, col_ord = st.columns(2)
     with col_emb:
-        st.subheader(f"Lote Embaralhado (seed={resumo['seed']})")
-        st.dataframe(resumo["lote_original_tabela"], use_container_width=True, height=320)
+        st.subheader(f"Lote embaralhado (`seed={resumo['seed']}`)")
+        st.dataframe(
+            _formatar_tabela_registros_com_badges(resumo["lote_original_tabela"]),
+            column_config=col_cfg_reg,
+            hide_index=True,
+            height=300,
+            alt="Tabela de registros eleitorais fictícios embaralhados de Verídia",
+        )
     with col_ord:
-        st.subheader("Lote Ordenado")
+        st.subheader("Lote ordenado")
         if resumo["lote_ordenado_tabela"]:
-            st.dataframe(resumo["lote_ordenado_tabela"], use_container_width=True, height=320)
+            st.dataframe(
+                _formatar_tabela_registros_com_badges(resumo["lote_ordenado_tabela"]),
+                column_config=col_cfg_reg,
+                hide_index=True,
+                height=300,
+                alt="Tabela de registros eleitorais fictícios após a ordenação",
+            )
         else:
-            st.info("Clique em **Ordenar Lote** para executar o algoritmo selecionado.")
+            st.info(
+                "Clique em **Ordenar lote** ou **Comparar Bubble × Merge × Quick** para executar a ordenação.",
+                icon=":material/info:",
+            )
 
     if resumo["historico_execucoes"]:
-        st.subheader("Histórico de Execuções de Ordenação")
-        tabela_hist = [
-            {
-                "Seed": h["seed"],
-                "Qtd": h["quantidade"],
-                "Algoritmo": h["algoritmo_nome"],
-                "Critério": h["criterio"],
-                "Tempo (ms)": round(h["tempo_ms"], 4),
-                "Comparações": h["comparacoes"],
-                "Movimentações": h["movimentacoes"],
-            }
-            for h in resumo["historico_execucoes"]
-        ]
-        st.dataframe(tabela_hist, use_container_width=True)
+        with st.expander(
+            f"Histórico completo de execuções ({len(resumo['historico_execucoes'])})",
+            icon=":material/history:",
+        ):
+            tabela_hist = [
+                {
+                    "Seed": h["seed"],
+                    "Qtd": h["quantidade"],
+                    "Algoritmo": h["algoritmo_nome"],
+                    "Critério": h["criterio"],
+                    "Tempo (ms)": round(h["tempo_ms"], 4),
+                    "Comparações": h["comparacoes"],
+                    "Movimentações": h["movimentacoes"],
+                }
+                for h in resumo["historico_execucoes"]
+            ]
+            st.dataframe(
+                tabela_hist,
+                hide_index=True,
+                alt="Histórico de métricas das execuções de ordenação da Fase 1",
+            )
 
 
 def _renderizar_fase2(motor: GerenciadorSessaoJogo) -> None:
     fase2 = motor.fase2
-    col_tit, col_btn = st.columns([4, 1])
+    modo_escuro = _eh_modo_escuro()
+
+    col_tit, col_dica, col_btn = st.columns([5, 1.5, 1.5], vertical_alignment="center")
     with col_tit:
-        st.header("Fase 2: A Central de Triagem")
+        st.header(":material/view_kanban: Fase 2: A Central de Triagem")
         st.caption(
             "Organize as evidências fictícias na trilha de custódia usando exclusivamente "
             "Fila (FIFO), Pilha (LIFO) e Lista Ligada próprias, com histórico de Desfazer."
         )
+    with col_dica:
+        with st.popover("Dica", icon=":material/lightbulb:", width="stretch"):
+            st.markdown(
+                "- Na **Fila (FIFO)** só sai quem está na **FRENTE**.\n"
+                "- Na **Pilha (LIFO)** só sai quem está no **TOPO**.\n"
+                "- Use a Pilha como área de estacionamento temporário para revelar a evidência "
+                "destacada como **PRÓXIMA**, e devolva da Pilha para o fim da Fila quando precisar "
+                "acessar um item mais abaixo!\n"
+                "- **Meta de eficiência:** é possível concluir em **8 movimentos**."
+            )
     with col_btn:
-        if st.button("Reiniciar Fase 2", key="reset_f2", use_container_width=True):
+        if st.button(
+            "Reiniciar",
+            icon=":material/refresh:",
+            key="reset_f2",
+            width="stretch",
+        ):
             ok, msg = motor.reiniciar_fase("fase2")
+            _limpar_celebracao_fase("fase2")
             _definir_feedback("fase2", ok, msg)
             st.rerun()
 
     _exibir_feedback("fase2")
 
     estado = fase2.obter_estado()
-    alvo_txt = " -> ".join(estado["sequencia_alvo"])
     proxima = estado["proxima_esperada"] or "Concluída!"
+    movs = int(estado["metricas"]["movimentacoes_validas"])
+    frente_fila = estado["fila_entrada"][0] if estado["fila_entrada"] else "vazia"
+    topo_pilha = estado["pilha_temporaria"][0] if estado["pilha_temporaria"] else "vazia"
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Trilha Alvo", alvo_txt)
-    m2.metric("Próxima Esperada", proxima)
-    m3.metric("Movimentos Válidos", estado["metricas"]["movimentacoes_validas"])
-    m4.metric("Histórico (Desfazer)", estado["qtd_acoes_historico"])
+    with st.grid(4):
+        st.metric("Próxima esperada", proxima, border=True)
+        st.metric(
+            "Movimentos válidos",
+            movs,
+            delta="Ótimo (8 mov.)" if estado["concluida"] and movs <= 8 else None,
+            border=True,
+        )
+        st.metric("Tentativas bloqueadas", estado["metricas"]["tentativas_invalidas"], border=True)
+        st.metric("Histórico (Desfazer)", estado["qtd_acoes_historico"], border=True)
 
     if estado["concluida"]:
-        st.success("Selo 2 conquistado! A trilha de custódia foi montada na sequência exata.")
+        st.success(
+            "Selo 2 conquistado! A trilha de custódia foi montada na sequência exata.",
+            icon=":material/verified:",
+        )
 
+    # Tabuleiro visual (Meta + Esteira FIFO + Torre LIFO + Lista Duplamente Ligada)
+    st.html(renderizar_tabuleiro_fase2_html(estado, modo_escuro=modo_escuro))
+
+    # Painel de controles com rótulo dinâmico da peça que será movida
+    st.markdown("##### :material/touch_app: Operações de triagem")
     b1, b2, b3, b4, b5 = st.columns(5)
-    if b1.button("Fila -> Pilha", use_container_width=True):
+    if b1.button(
+        f"Fila ({frente_fila}) → Pilha",
+        icon=":material/move_down:",
+        width="stretch",
+        key="f2_fila_pilha",
+    ):
         ok, msg = fase2.mover_fila_para_pilha()
         _definir_feedback("fase2", ok, msg)
         st.rerun()
-    if b2.button("Fila -> Lista", type="primary", use_container_width=True):
+    if b2.button(
+        f"Fila ({frente_fila}) → Lista",
+        icon=":material/check:",
+        type="primary" if frente_fila == proxima else "secondary",
+        width="stretch",
+        key="f2_fila_lista",
+    ):
         ok, msg = fase2.mover_fila_para_lista()
         _definir_feedback("fase2", ok, msg)
         st.rerun()
-    if b3.button("Pilha -> Lista", type="primary", use_container_width=True):
+    if b3.button(
+        f"Pilha ({topo_pilha}) → Lista",
+        icon=":material/check:",
+        type="primary" if topo_pilha == proxima else "secondary",
+        width="stretch",
+        key="f2_pilha_lista",
+    ):
         ok, msg = fase2.mover_pilha_para_lista()
         _definir_feedback("fase2", ok, msg)
         st.rerun()
-    if b4.button("Pilha -> Fila", use_container_width=True):
+    if b4.button(
+        f"Pilha ({topo_pilha}) → Fila",
+        icon=":material/move_up:",
+        width="stretch",
+        key="f2_pilha_fila",
+    ):
         ok, msg = fase2.mover_pilha_para_fila()
         _definir_feedback("fase2", ok, msg)
         st.rerun()
-    if b5.button("Desfazer (Pilha)", use_container_width=True):
+    if b5.button(
+        "Desfazer (Pilha)",
+        icon=":material/undo:",
+        width="stretch",
+        key="f2_desfazer",
+    ):
         ok, msg = fase2.desfazer()
         _definir_feedback("fase2", ok, msg)
         st.rerun()
 
-    c_fila, c_pilha, c_lista = st.columns(3)
-    with c_fila:
-        with st.container(border=True):
-            st.subheader("Fila de Entrada (FIFO)")
-            st.caption("Frente à esquerda -> Fim à direita")
-            fila = estado["fila_entrada"]
-            if fila:
-                for idx, item in enumerate(fila):
-                    marcador = " <- FRENTE (próximo)" if idx == 0 else ""
-                    st.markdown(f"- `{item}`{marcador}")
-            else:
-                st.info("(fila vazia)")
-
-    with c_pilha:
-        with st.container(border=True):
-            st.subheader("Pilha Temporária (LIFO)")
-            st.caption("Topo no primeiro item")
-            pilha = estado["pilha_temporaria"]
-            if pilha:
-                for idx, item in enumerate(pilha):
-                    marcador = " <- TOPO" if idx == 0 else ""
-                    st.markdown(f"- `{item}`{marcador}")
-            else:
-                st.info("(pilha vazia)")
-
-    with c_lista:
-        with st.container(border=True):
-            st.subheader("Lista Ligada de Custódia")
-            st.caption("Ordem validada de custódia")
-            lista = estado["lista_custodia"]
-            if lista:
-                st.markdown("**" + "  ->  ".join(f"`{e}`" for e in lista) + "**")
-            else:
-                st.info("(lista vazia)")
-
 
 def _renderizar_fase3(motor: GerenciadorSessaoJogo) -> None:
     fase3 = motor.fase3
-    col_tit, col_btn = st.columns([4, 1])
+    modo_escuro = _eh_modo_escuro()
+
+    col_tit, col_dica, col_btn = st.columns([5, 1.5, 1.5], vertical_alignment="center")
     with col_tit:
-        st.header("Fase 3: O Mapa das Seções de Verídia")
+        st.header(":material/map: Fase 3: O Mapa das Seções de Verídia")
         st.caption(
-            "Percorra o grafo de Verídia coletando pistas para desbloquear portas restritas "
-            "até alcançar o Centro de Validação (H), ou acione o Solver real (BFS / DFS)."
+            "Clique diretamente em uma estação vizinha no mapa (ou use os botões laterais) "
+            "para coletar pistas, desbloquear portas e alcançar o Centro de Validação (H)."
         )
+    with col_dica:
+        with st.popover("Dica", icon=":material/lightbulb:", width="stretch"):
+            st.markdown(
+                "- O atalho `A → F → H` está **trancado** até você coletar `pista_autenticacao` "
+                "na **Unidade Leste (D)**.\n"
+                "- A entrada para `G` exige `pista_sequencia` (na **Unidade Oeste E**).\n"
+                "- Você pode revisitar `F` depois de coletar a pista: no espaço de estados, "
+                "estar em `F` **com pista** é um estado diferente de `F` **sem pista**!"
+            )
     with col_btn:
-        if st.button("Reiniciar Fase 3", key="reset_f3", use_container_width=True):
+        if st.button(
+            "Reiniciar",
+            icon=":material/refresh:",
+            key="reset_f3",
+            width="stretch",
+        ):
             ok, msg = motor.reiniciar_fase("fase3")
+            _limpar_celebracao_fase("fase3")
+            st.session_state["f3_mapa_rev"] = st.session_state.get("f3_mapa_rev", 0) + 1
             _definir_feedback("fase3", ok, msg)
             st.rerun()
 
     _exibir_feedback("fase3")
 
     resumo = fase3.obter_resumo()
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Posição Atual", resumo["posicao_atual"])
-    m2.metric("Energia Restante", resumo["energia_restante"])
-    m3.metric("Custo Acumulado", resumo["custo_acumulado"])
-    m4.metric("Movimentos Válidos", resumo["metricas"]["movimentos_validos"])
+    pos_atual = str(resumo["posicao_atual"])
+    energia_atual = int(resumo["energia_restante"])
+    pistas_coletadas = list(resumo["pistas_coletadas"])
+    portas_liberadas = list(resumo["portas_liberadas"])
 
-    pistas_txt = ", ".join(resumo["pistas_coletadas"]) if resumo["pistas_coletadas"] else "nenhuma"
-    portas_txt = ", ".join(resumo["portas_liberadas"]) if resumo["portas_liberadas"] else "nenhuma"
-    st.markdown(
-        f"**Pistas coletadas:** `{pistas_txt}` | **Portas liberadas:** `{portas_txt}` | "
-        f"**Trajeto percorrido:** `{' -> '.join(resumo['historico_vertices'])}`"
+    st.html(
+        renderizar_barra_energia_html(
+            energia_atual=energia_atual,
+            energia_max=ENERGIA_INICIAL_PADRAO,
+            modo_escuro=modo_escuro,
+        )
     )
 
+    with st.grid(4):
+        st.metric("Posição atual", pos_atual, border=True)
+        st.metric("Custo acumulado", resumo["custo_acumulado"], border=True)
+        st.metric("Movimentos válidos", resumo["metricas"]["movimentos_validos"], border=True)
+        st.metric("Tentativas bloqueadas", resumo["metricas"]["tentativas_invalidas"], border=True)
+
+    # Inventário de pistas e portas com badges
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.markdown("**Inventário:**")
+        if pistas_coletadas:
+            for p_item in pistas_coletadas:
+                st.badge(p_item, icon=":material/key:", color="orange")
+        else:
+            st.badge("Nenhuma pista coletada", icon=":material/key_off:", color="gray")
+        if portas_liberadas:
+            for porta in portas_liberadas:
+                st.badge(porta, icon=":material/lock_open:", color="green")
+        st.caption(f"Trajeto: `{' → '.join(resumo['historico_vertices'])}`")
+
     if resumo["concluida"]:
-        st.success("Selo 3 conquistado! Você alcançou o Centro de Validação (H) respeitando todas as regras.")
+        st.success(
+            "Selo 3 conquistado! Você alcançou o Centro de Validação (H) respeitando todas as regras.",
+            icon=":material/verified:",
+        )
 
     col_mapa, col_ctrl = st.columns([3, 2])
     with col_mapa:
-        fig = _desenhar_grafo_veridia(
-            grafo=fase3.grafo,
-            posicoes=POSICOES_MAPA_PADRAO,
-            posicao_atual=resumo["posicao_atual"],
-            caminho_destaque=resumo["historico_vertices"],
-            destino_final=fase3.destino,
-            titulo="Mapa Oficial das Seções de Verídia (8 vértices)",
-        )
-        st.pyplot(fig, use_container_width=True)
-        plt.close(fig)
+        with st.container(border=True):
+            st.markdown("**Mapa interativo das seções (clique em um vértice para mover)**")
+            opt_mapa, ordem_vertices = construir_opcao_mapa_veridia(
+                grafo=fase3.grafo,
+                posicoes=POSICOES_MAPA_PADRAO,
+                modo_escuro=modo_escuro,
+                posicao_atual=pos_atual,
+                caminho_destaque=resumo["historico_vertices"],
+                destino_final=fase3.destino,
+                pistas_coletadas=pistas_coletadas,
+                selecionavel=True,
+            )
+            rev = int(st.session_state.get("f3_mapa_rev", 0))
+            evento = st.echarts_chart(
+                opt_mapa,
+                height=420,
+                on_select="rerun",
+                key=f"f3_mapa_interativo_{rev}",
+                alt="Mapa interativo das 8 seções eleitorais fictícias de Verídia; clique em uma estação para mover",
+            )
+
+            # Processa clique direto em um vértice no mapa
+            if evento and hasattr(evento, "selection") and evento.selection:
+                grupos_sel = evento.selection.get("selected", [])
+                for grupo in grupos_sel:
+                    if grupo.get("data_type") == "node":
+                        indices = grupo.get("data_indices", [])
+                        if indices:
+                            idx_clicado = int(indices[0])
+                            if 0 <= idx_clicado < len(ordem_vertices):
+                                vid_clicado = ordem_vertices[idx_clicado]
+                                if vid_clicado != pos_atual:
+                                    st.session_state["f3_mapa_rev"] = rev + 1
+                                    ok, msg = fase3.mover_manual(vid_clicado)
+                                    _definir_feedback("fase3", ok, msg)
+                                    st.rerun()
+
+            st.caption(
+                "Azul: posição atual · Âmbar: pista disponível · Verde: destino (H) / trajeto · "
+                "Linha tracejada vermelha `[BLOQ]`: porta condicional bloqueada"
+            )
 
     with col_ctrl:
-        st.subheader("Movimentação Manual")
-        vizinhos = fase3.grafo.obter_vizinhos(resumo["posicao_atual"])
-        st.caption(f"Conexões a partir de {resumo['posicao_atual']}:")
+        vert_atual = fase3.grafo.obter_vertice(pos_atual)
+        with st.container(border=True):
+            st.markdown(f"**Estação atual: `{pos_atual}` — {vert_atual.nome if vert_atual else pos_atual}**")
+            if vert_atual and vert_atual.descricao:
+                st.caption(vert_atual.descricao)
+
+        st.markdown("**Movimentação manual rápida**")
+        vizinhos = fase3.grafo.obter_vizinhos(pos_atual)
         for aresta in vizinhos:
             vert = fase3.grafo.obter_vertice(aresta.destino)
             nome_dest = vert.nome if vert is not None else aresta.destino
-            tag_porta = f" [exige {aresta.condicao_pista}]" if aresta.condicao_pista else ""
-            rotulo = f"Ir para {aresta.destino} — {nome_dest} (custo {aresta.custo_energia}){tag_porta}"
-            if st.button(rotulo, key=f"f3_move_{aresta.destino}", use_container_width=True):
+            exige = aresta.condicao_pista
+            bloqueada = (exige is not None) and (exige not in pistas_coletadas)
+            icone_btn = ":material/lock:" if bloqueada else ":material/arrow_forward:"
+            tag_porta = (
+                f" · exige {exige}" if bloqueada else (f" · liberada" if exige else "")
+            )
+            rotulo = f"{aresta.destino} — {nome_dest} ({aresta.custo_energia}E{tag_porta})"
+            if st.button(
+                rotulo,
+                icon=icone_btn,
+                type="primary" if (aresta.destino == fase3.destino and not bloqueada) else "secondary",
+                key=f"f3_move_{aresta.destino}",
+                width="stretch",
+            ):
+                st.session_state["f3_mapa_rev"] = int(st.session_state.get("f3_mapa_rev", 0)) + 1
                 ok, msg = fase3.mover_manual(aresta.destino)
                 _definir_feedback("fase3", ok, msg)
                 st.rerun()
 
-        st.divider()
-        st.caption("Testar movimento para qualquer vértice (validação de bloqueio / sem conexão):")
-        todos_vertices = fase3.grafo.listar_vertices()
-        alvo_teste = st.selectbox("Vértice destino", options=todos_vertices, key="f3_alvo_qualquer")
-        if st.button("Tentar Mover para Vértice Selecionado", use_container_width=True):
-            ok, msg = fase3.mover_manual(alvo_teste)
-            _definir_feedback("fase3", ok, msg)
-            st.rerun()
+        with st.expander("Testar bloqueio / vértice arbitrário", icon=":material/science:"):
+            todos_vertices = fase3.grafo.listar_vertices()
+            alvo_teste = st.selectbox(
+                "Vértice destino",
+                options=todos_vertices,
+                key="f3_alvo_qualquer",
+            )
+            if st.button(
+                "Tentar mover para vértice selecionado",
+                icon=":material/directions_walk:",
+                width="stretch",
+                key="f3_btn_teste_qualquer",
+            ):
+                st.session_state["f3_mapa_rev"] = int(st.session_state.get("f3_mapa_rev", 0)) + 1
+                ok, msg = fase3.mover_manual(alvo_teste)
+                _definir_feedback("fase3", ok, msg)
+                st.rerun()
 
-    st.divider()
-    st.subheader("Solver Automático na Fase 3 (mesmas regras `gerar_sucessores` + AVL)")
+    st.subheader(":material/hub: Solver automático na Fase 3 (BFS e DFS com AVL)")
+    st.caption("Consome exatamente `gerar_sucessores` do modo manual e permite replay passo a passo.")
     s1, s2 = st.columns(2)
-    if s1.button("Executar Solver BFS (Fila + AVL)", type="primary", use_container_width=True):
+    if s1.button(
+        "Executar Solver BFS (Fila própria + AVL)",
+        icon=":material/waves:",
+        type="primary",
+        width="stretch",
+        key="f3_btn_bfs",
+    ):
         motor.executar_solver_fase3("bfs")
+        st.session_state.pop("replay_passo_f3_bfs", None)
         st.rerun()
-    if s2.button("Executar Solver DFS Recursiva (+ AVL)", type="primary", use_container_width=True):
+    if s2.button(
+        "Executar Solver DFS Recursiva (+ AVL)",
+        icon=":material/account_tree:",
+        type="primary",
+        width="stretch",
+        key="f3_btn_dfs",
+    ):
         motor.executar_solver_fase3("dfs_recursiva")
+        st.session_state.pop("replay_passo_f3_dfs", None)
         st.rerun()
 
     if "bfs" in motor.ultimo_solver_fase3:
         res_bfs, ctrl_bfs = motor.ultimo_solver_fase3["bfs"]
-        _renderizar_detalhes_busca("Resultado BFS (Largura)", res_bfs, ctrl_bfs)
+        _renderizar_replay_busca(
+            chave_unica="f3_bfs",
+            titulo="BFS — Busca em Largura (Fila própria + AVL)",
+            grafo=fase3.grafo,
+            posicoes=POSICOES_MAPA_PADRAO,
+            destino_final=fase3.destino,
+            resultado=res_bfs,
+            ctrl_avl=ctrl_bfs,
+        )
     if "dfs_recursiva" in motor.ultimo_solver_fase3:
         res_dfs, ctrl_dfs = motor.ultimo_solver_fase3["dfs_recursiva"]
-        _renderizar_detalhes_busca("Resultado DFS (Profundidade Recursiva)", res_dfs, ctrl_dfs)
+        _renderizar_replay_busca(
+            chave_unica="f3_dfs",
+            titulo="DFS — Busca em Profundidade Recursiva (+ AVL)",
+            grafo=fase3.grafo,
+            posicoes=POSICOES_MAPA_PADRAO,
+            destino_final=fase3.destino,
+            resultado=res_dfs,
+            ctrl_avl=ctrl_dfs,
+        )
 
 
 def _renderizar_fase4(motor: GerenciadorSessaoJogo) -> None:
     fase4 = motor.fase4
-    col_tit, col_btn = st.columns([4, 1])
+    modo_escuro = _eh_modo_escuro()
+
+    col_tit, col_dica, col_btn = st.columns([5, 1.5, 1.5], vertical_alignment="center")
     with col_tit:
-        st.header('Fase 4: O Cofre dos Estados ("O estado que parece igual")')
+        st.header(':material/account_tree: Fase 4: O Cofre dos Estados ("O estado que parece igual")')
         st.caption(
-            "Inspecione a Árvore AVL própria em tempo real, comprove que duas configurações no "
-            "mesmo vértice F com pistas distintas geram chaves diferentes e veja duplicados serem barrados."
+            "Inspecione a Árvore AVL própria graficamente e em ASCII, comprove chaves distintas "
+            "no mesmo vértice F e veja duplicados barrados sem desbalancear a árvore."
         )
+    with col_dica:
+        with st.popover("Dica", icon=":material/lightbulb:", width="stretch"):
+            st.markdown(
+                "Siga os 3 passos numerados (ou execute a **Prova Completa**) para demonstrar:\n"
+                "1. `F` sem pista é aceito, mas mantém `F → H` trancada.\n"
+                "2. `F` com `pista_autenticacao` gera outra chave na AVL e libera `F → H`.\n"
+                "3. Um estado equivalente ao passo 1 é barrado pela AVL sem duplicar nós."
+            )
     with col_btn:
-        if st.button("Reiniciar Fase 4", key="reset_f4", use_container_width=True):
+        if st.button(
+            "Reiniciar",
+            icon=":material/refresh:",
+            key="reset_f4",
+            width="stretch",
+        ):
             ok, msg = motor.reiniciar_fase("fase4")
+            _limpar_celebracao_fase("fase4")
             _definir_feedback("fase4", ok, msg)
             st.rerun()
 
     _exibir_feedback("fase4")
 
     est_sem, est_com, est_eq = criar_configuracoes_desafio_fase4()
+    resumo = fase4.obter_resumo()
+    marcos = resumo["marcos"]
 
-    st.subheader('Desafio Interativo: "O Estado que Parece Igual"')
+    st.subheader(':material/fingerprint: Desafio interativo: "O estado que parece igual"')
     b1, b2, b3, b4 = st.columns(4)
-    if b1.button("1. Registrar F (sem pista)", use_container_width=True):
+    if b1.button(
+        "1. Registrar F (sem pista)",
+        icon=":material/looks_one:",
+        width="stretch",
+        key="f4_btn_1",
+    ):
         r = fase4.registrar_estado(est_sem)
         _definir_feedback("fase4", r.aceito, r.mensagem)
         st.rerun()
-    if b2.button("2. Registrar F (com pista_autenticacao)", use_container_width=True):
+    if b2.button(
+        "2. Registrar F (com pista)",
+        icon=":material/looks_two:",
+        width="stretch",
+        key="f4_btn_2",
+    ):
         r = fase4.registrar_estado(est_com)
         _definir_feedback("fase4", r.aceito, r.mensagem)
         st.rerun()
-    if b3.button("3. Registrar F equivalente (duplicado)", use_container_width=True):
+    if b3.button(
+        "3. Registrar F duplicado",
+        icon=":material/looks_3:",
+        width="stretch",
+        key="f4_btn_3",
+    ):
         r = fase4.registrar_estado(est_eq)
         _definir_feedback("fase4", r.duplicado, r.mensagem)
         st.rerun()
-    if b4.button("Executar Prova Completa (Cofre + Solver)", type="primary", use_container_width=True):
+    if b4.button(
+        "Prova completa (+ Solver)",
+        icon=":material/verified_user:",
+        type="primary",
+        width="stretch",
+        key="f4_btn_prova",
+    ):
         prova = fase4.executar_prova_cofre()
         motor.ultima_prova_fase4 = prova
         _definir_feedback(
@@ -661,63 +1060,101 @@ def _renderizar_fase4(motor: GerenciadorSessaoJogo) -> None:
         )
         st.rerun()
 
-    resumo = fase4.obter_resumo()
-    met = resumo["metricas"]
-    rot = met["avl_rotacoes_por_tipo"]
-
-    c1, c2, c3, c4, c5, c6 = st.columns(6)
-    c1.metric("Nós na AVL", met["estados_distintos_avl"])
-    c2.metric("Altura AVL", met["avl_altura"])
-    c3.metric("Rotações Total", met["avl_total_rotacoes"])
-    c4.metric("LL / RR", f"{rot['LL']} / {rot['RR']}")
-    c5.metric("LR / RL", f"{rot['LR']} / {rot['RL']}")
-    c6.metric("Duplicados Barrados", met["duplicados_bloqueados"])
+    # Checklist de marcos em linha
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.markdown("**Marcos do desafio:**")
+        st.badge(
+            "F sem pista registrado",
+            icon=":material/check_circle:" if marcos["provou_foco_sem_pista"] else ":material/radio_button_unchecked:",
+            color="green" if marcos["provou_foco_sem_pista"] else "gray",
+        )
+        st.badge(
+            "F com pista registrado",
+            icon=":material/check_circle:" if marcos["provou_foco_com_pista"] else ":material/radio_button_unchecked:",
+            color="green" if marcos["provou_foco_com_pista"] else "gray",
+        )
+        st.badge(
+            "Duplicado barrado na AVL",
+            icon=":material/check_circle:" if marcos["provou_bloqueio_duplicado"] else ":material/radio_button_unchecked:",
+            color="green" if marcos["provou_bloqueio_duplicado"] else "gray",
+        )
 
     if resumo["concluida"]:
-        st.success("Selo 4 conquistado! O Cofre dos Estados (AVL) foi comprovado integralmente.")
+        st.success(
+            "Selo 4 conquistado! O Cofre dos Estados (AVL) foi comprovado integralmente.",
+            icon=":material/verified:",
+        )
 
-    col_avl, col_comp = st.columns([3, 2])
-    with col_avl:
-        st.markdown("**Árvore AVL Atual do Cofre (`renderizar_ascii()`):**")
-        st.code(resumo["avl_ascii"], language="text")
+    met = resumo["metricas"]
+    rot = met["avl_rotacoes_por_tipo"]
+    with st.grid(3):
+        st.metric("Nós na AVL", met["estados_distintos_avl"], border=True)
+        st.metric("Altura da AVL", met["avl_altura"], border=True)
+        st.metric("Duplicados barrados", met["duplicados_bloqueados"], border=True)
+        st.metric("Rotações total", met["avl_total_rotacoes"], border=True)
+        st.metric("Simples (LL / RR)", f"{rot['LL']} / {rot['RR']}", border=True)
+        st.metric("Duplas (LR / RL)", f"{rot['LR']} / {rot['RL']}", border=True)
 
-        with st.expander("Testar inserção de estado customizado na AVL"):
-            vert_c = st.selectbox("Vértice", options=fase4.grafo.listar_vertices(), index=5)
-            pistas_c = st.multiselect(
-                "Pistas coletadas",
-                options=["pista_autenticacao", "pista_sequencia"],
-                default=[],
+    # Raio-X comparativo do enigma
+    comp = fase4.comparar_configuracoes(est_sem, est_com)
+    st.html(
+        renderizar_raio_x_estado_html(
+            chave_sem=est_sem.chave_textual(),
+            chave_com=est_com.chave_textual(),
+            acoes_sem=comp.acoes_a,
+            acoes_com=comp.acoes_b,
+            exclusivas=comp.acoes_exclusivas_b,
+            modo_escuro=modo_escuro,
+        )
+    )
+
+    # Árvore AVL ao vivo (SVG + ASCII + inserção customizada)
+    aba_svg, aba_ascii, aba_custom = st.tabs(
+        ["Árvore AVL do cofre (Visual)", "Árvore AVL (ASCII)", "Inserir estado customizado"]
+    )
+    with aba_svg:
+        st.html(
+            renderizar_arvore_avl_svg(
+                fase4.avl.raiz,
+                modo_escuro=modo_escuro,
+                titulo="Estrutura balanceada da ArvoreAVL própria (verde: FB=0 | azul: |FB|=1)",
             )
-            energia_c = st.slider("Energia restante", min_value=1, max_value=25, value=15)
-            if st.button("Inserir Estado Customizado na AVL"):
-                est_custom = Estado(
-                    posicao_atual=vert_c,
-                    pistas_coletadas=tuple(pistas_c),
-                    portas_liberadas=(),
-                    energia_restante=energia_c,
-                    custo_acumulado=25 - energia_c,
-                )
-                reg_c = fase4.registrar_estado(est_custom)
-                _definir_feedback("fase4", reg_c.aceito, reg_c.mensagem)
-                st.rerun()
+        )
+    with aba_ascii:
+        st.code(resumo["avl_ascii"], language="text")
+    with aba_custom:
+        c_v, c_p, c_e, c_b = st.columns([1.2, 2, 1.5, 1.3], vertical_alignment="bottom")
+        vert_c = c_v.selectbox("Vértice", options=fase4.grafo.listar_vertices(), index=5)
+        pistas_c = c_p.pills(
+            "Pistas coletadas",
+            options=["pista_autenticacao", "pista_sequencia"],
+            selection_mode="multi",
+            key="f4_pills_pistas",
+        )
+        energia_c = c_e.slider("Energia restante", min_value=1, max_value=25, value=15)
+        if c_b.button(
+            "Inserir na AVL",
+            icon=":material/add_circle:",
+            type="primary",
+            width="stretch",
+        ):
+            est_custom = Estado(
+                posicao_atual=vert_c,
+                pistas_coletadas=tuple(pistas_c),
+                portas_liberadas=(),
+                energia_restante=energia_c,
+                custo_acumulado=25 - energia_c,
+            )
+            reg_c = fase4.registrar_estado(est_custom)
+            _definir_feedback("fase4", reg_c.aceito, reg_c.mensagem)
+            st.rerun()
 
-    with col_comp:
-        st.markdown("**Comparação Formal no Vértice `F`:**")
-        comp = fase4.comparar_configuracoes(est_sem, est_com)
-        st.info(comp.resumo)
-        st.markdown(f"- Ações em `F` **sem pista**: `{', '.join(comp.acoes_a)}`")
-        st.markdown(f"- Ações em `F` **com pista**: `{', '.join(comp.acoes_b)}`")
-        st.markdown(f"- Ação exclusiva com pista: `{', '.join(comp.acoes_exclusivas_b)}`")
-
-        marcos = resumo["marcos"]
-        st.markdown("**Marcos do Desafio:**")
-        st.markdown(f"- `{'[OK]' if marcos['provou_foco_sem_pista'] else '[  ]'}` `F` sem pista registrado (`F->H` bloqueada)")
-        st.markdown(f"- `{'[OK]' if marcos['provou_foco_com_pista'] else '[  ]'}` `F` com pista registrado (`F->H` liberada)")
-        st.markdown(f"- `{'[OK]' if marcos['provou_bloqueio_duplicado'] else '[  ]'}` Estado equivalente barrado pela AVL")
-
-    st.divider()
-    st.subheader("Evidência Técnica da AVL: 4 Rotações (LL, RR, LR, RL) e Buscas")
-    if st.button("Gerar / Exibir Demonstração Técnica das 4 Rotações AVL"):
+    st.subheader(":material/rotate_right: Evidência técnica: 4 rotações AVL (LL, RR, LR, RL) e buscas")
+    if st.button(
+        "Gerar / exibir demonstração visual das 4 rotações AVL",
+        icon=":material/auto_graph:",
+        key="f4_btn_demo",
+    ):
         motor.ultima_demo_avl = gerar_demonstracao_tecnica_avl()
 
     if motor.ultima_demo_avl is not None:
@@ -726,43 +1163,143 @@ def _renderizar_fase4(motor: GerenciadorSessaoJogo) -> None:
         for idx, tipo in enumerate(("LL", "RR", "LR", "RL")):
             ev = demo.rotacoes[tipo]
             with abas[idx]:
-                st.markdown(f"**{ev.descricao_cenario}** | Sequência: `{list(ev.sequencia_insercao)}`")
+                st.markdown(f"**{ev.descricao_cenario}** · Inserção: `{list(ev.sequencia_insercao)}`")
+                raiz_antes = construir_arvore_desbalanceada_visual(ev.sequencia_insercao)
+                avl_depois: ArvoreAVL[int, str] = ArvoreAVL()
+                for chave_int in ev.sequencia_insercao:
+                    avl_depois.inserir(int(chave_int), f"no-{chave_int}")
+
                 ca, cb = st.columns(2)
                 with ca:
-                    st.caption("Antes da rotação (desbalanceada, |FB|=2):")
-                    st.code(ev.ascii_antes_rotacao, language="text")
+                    st.html(
+                        renderizar_arvore_avl_svg(
+                            raiz_antes,
+                            modo_escuro=modo_escuro,
+                            titulo="Antes da rotação (desbalanceada: |FB| = 2 em vermelho)",
+                        )
+                    )
                 with cb:
-                    st.caption("Depois da rotação (balanceada):")
-                    st.code(ev.ascii_depois_rotacao, language="text")
+                    st.html(
+                        renderizar_arvore_avl_svg(
+                            avl_depois.raiz,
+                            modo_escuro=modo_escuro,
+                            titulo=f"Depois da rotação {tipo} (balanceada: |FB| ≤ 1)",
+                        )
+                    )
+                with st.expander("Ver saída ASCII técnica (antes × depois)"):
+                    ta, tb = st.columns(2)
+                    with ta:
+                        st.caption("Antes (ASCII):")
+                        st.code(ev.ascii_antes_rotacao, language="text")
+                    with tb:
+                        st.caption("Depois (ASCII):")
+                        st.code(ev.ascii_depois_rotacao, language="text")
         with abas[4]:
-            st.code(demo.arvore_consulta_ascii, language="text")
-            st.success(
-                f"Busca existente ({demo.busca_existente.chave_buscada}): "
-                f"encontrada={demo.busca_existente.encontrada}, "
-                f"valor={demo.busca_existente.valor_encontrado}, "
-                f"altura={demo.busca_existente.altura_no}, "
-                f"FB={demo.busca_existente.fator_balanceamento_no}"
+            avl_consulta: ArvoreAVL[int, str] = ArvoreAVL()
+            for chave_c in (40, 20, 60, 10, 30, 50, 70):
+                avl_consulta.inserir(chave_c, f"VRD-SEC-{chave_c:03d}")
+            st.html(
+                renderizar_arvore_avl_svg(
+                    avl_consulta.raiz,
+                    modo_escuro=modo_escuro,
+                    titulo="Árvore AVL de consulta (7 nós balanceados)",
+                )
             )
-            st.warning(
-                f"Busca inexistente ({demo.busca_inexistente.chave_buscada}): "
-                f"encontrada={demo.busca_inexistente.encontrada}, "
-                f"valor={demo.busca_inexistente.valor_encontrado}"
-            )
+            c_ok, c_miss = st.columns(2)
+            with c_ok:
+                st.success(
+                    f"Chave `{demo.busca_existente.chave_buscada}` encontrada → "
+                    f"valor `{demo.busca_existente.valor_encontrado}`, "
+                    f"altura `{demo.busca_existente.altura_no}`, "
+                    f"FB `{demo.busca_existente.fator_balanceamento_no}`",
+                    title="Busca existente",
+                    icon=":material/search:",
+                )
+            with c_miss:
+                st.warning(
+                    f"Chave `{demo.busca_inexistente.chave_buscada}` não encontrada → "
+                    f"retorno `{demo.busca_inexistente.valor_encontrado}` (sem erro)",
+                    title="Busca inexistente",
+                    icon=":material/search_off:",
+                )
+            with st.expander("Ver árvore de consulta em ASCII"):
+                st.code(demo.arvore_consulta_ascii, language="text")
 
 
-def _renderizar_relatorio_fase5(relatorio: RelatorioAuditoriaFinal, motor: GerenciadorSessaoJogo) -> None:
+def _renderizar_relatorio_fase5(
+    relatorio: RelatorioAuditoriaFinal,
+    motor: GerenciadorSessaoJogo,
+    prefixo_chave: str = "f5",
+) -> None:
+    modo_escuro = _eh_modo_escuro()
+
     if relatorio.consistencia_aprovada:
-        st.success(relatorio.resumo_executivo)
+        st.success(
+            relatorio.resumo_executivo,
+            title="Dossiê Oficial de Verídia (2042) — Consistência Aprovada",
+            icon=":material/verified:",
+        )
     else:
-        st.error(relatorio.resumo_executivo)
+        st.error(
+            relatorio.resumo_executivo,
+            title="Auditoria Final — Inconsistência Detectada",
+            icon=":material/error:",
+        )
 
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Trilha Validada", " -> ".join(relatorio.trilha_validada))
-    k2.metric("Energia (Expandido BFS)", relatorio.custo_energia_consumida)
-    k3.metric("AVL Altura / Rotações", f"{relatorio.avl_altura} / {relatorio.avl_rotacoes}")
-    k4.metric("Tempo Auditoria (ms)", f"{relatorio.tempo_ms:.2f}")
+    # Checklist visual de verificação das etapas integradas
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.markdown("**Verificação integrada:**")
+        st.badge(
+            "Lote ordenado",
+            icon=":material/check_circle:" if relatorio.etapa1_lote_ordenado else ":material/cancel:",
+            color="green" if relatorio.etapa1_lote_ordenado else "red",
+        )
+        st.badge(
+            "Trilha de custódia",
+            icon=":material/check_circle:" if relatorio.etapa2_concluida else ":material/cancel:",
+            color="green" if relatorio.etapa2_concluida else "red",
+        )
+        st.badge(
+            "Cofre AVL",
+            icon=":material/check_circle:" if relatorio.etapa4_cofre_aprovado else ":material/cancel:",
+            color="green" if relatorio.etapa4_cofre_aprovado else "red",
+        )
+        st.badge(
+            f"Relatório via {relatorio.algoritmo_ordenacao_relatorio}",
+            icon=":material/sort:",
+            color="blue",
+        )
 
-    st.subheader("Comparativo BFS vs DFS nos Dois Cenários")
+    with st.grid(4):
+        st.metric("Trilha validada", " → ".join(relatorio.trilha_validada), border=True)
+        st.metric("Energia (Expandido BFS)", relatorio.custo_energia_consumida, border=True)
+        st.metric("AVL Altura / Rotações", f"{relatorio.avl_altura} / {relatorio.avl_rotacoes}", border=True)
+        st.metric("Tempo auditoria (ms)", f"{relatorio.tempo_ms:.2f}", border=True)
+
+    # Gráficos comparativos interativos BFS vs DFS nos 2 cenários
+    opt_exp, opt_efi = construir_graficos_busca_echarts(
+        relatorio.relatorio_ordenado,
+        modo_escuro=modo_escuro,
+    )
+    g1, g2 = st.columns(2)
+    with g1:
+        with st.container(border=True):
+            st.markdown("**Estados explorados e rotações AVL (BFS × DFS)**")
+            st.echarts_chart(
+                opt_exp,
+                height=280,
+                alt="Gráfico comparando estados explorados e rotações AVL entre BFS e DFS nos cenários padrão e expandido",
+            )
+    with g2:
+        with st.container(border=True):
+            st.markdown("**Passos no caminho e custo de energia (BFS × DFS)**")
+            st.echarts_chart(
+                opt_efi,
+                height=280,
+                alt="Gráfico comparando passos e custo de energia entre BFS e DFS nos cenários padrão e expandido",
+            )
+
+    st.subheader("Tabela comparativa ordenada com algoritmo próprio")
     linhas_comp: list[dict[str, Any]] = []
     for item in relatorio.relatorio_ordenado:
         linhas_comp.append(
@@ -780,87 +1317,131 @@ def _renderizar_relatorio_fase5(relatorio: RelatorioAuditoriaFinal, motor: Geren
                 "AVL Rotações": item.avl_total_rotacoes,
                 "Tempo (ms)": round(item.tempo_ms, 4),
                 "Manual OK": "Sim" if item.validado_modo_manual else "Não",
-                "Caminho": " -> ".join(item.caminho),
+                "Caminho": " → ".join(item.caminho),
             }
         )
 
     met_ord = relatorio.metricas_ordenacao_relatorio
     st.caption(
-        f"Relatório ordenado com algoritmo próprio **{met_ord['algoritmo']}** "
-        f"(critério: `{met_ord['criterio']}`, comparações: {met_ord['comparacoes']}, "
-        f"movimentações: {met_ord['movimentacoes']}, tempo: {met_ord['tempo_ms']:.4f} ms)."
+        f"Ordenado com **{met_ord['algoritmo']}** (critério: `{met_ord['criterio']}`, "
+        f"comparações: {met_ord['comparacoes']}, movimentações: {met_ord['movimentacoes']}, "
+        f"tempo: {met_ord['tempo_ms']:.4f} ms)."
     )
-    st.dataframe(linhas_comp, use_container_width=True)
+    st.dataframe(
+        linhas_comp,
+        hide_index=True,
+        alt="Tabela comparativa de métricas de BFS e DFS nos cenários padrão e expandido",
+    )
+
+    alg_mapa = st.segmented_control(
+        "Rota destacada nos mapas dos cenários:",
+        options=["bfs", "dfs_recursiva"],
+        default="bfs",
+        format_func=lambda a: "BFS (Largura)" if a == "bfs" else "DFS Recursiva (Profundidade)",
+        key=f"{prefixo_chave}_alg_mapa_vis",
+    )
+    alg_vis = alg_mapa or "bfs"
 
     c_pad, c_exp = st.columns(2)
     with c_pad:
-        cen_pad = motor.fase5.obter_cenario(CENARIO_PADRAO_ID)
-        item_pad_bfs = relatorio.resultados_cenarios[CENARIO_PADRAO_ID]["bfs"]
-        fig_p = _desenhar_grafo_veridia(
-            grafo=cen_pad.grafo,
-            posicoes=POSICOES_MAPA_PADRAO,
-            caminho_destaque=list(item_pad_bfs.caminho),
-            destino_final=cen_pad.destino,
-            titulo=f"Cenário Padrão (BFS: {' -> '.join(item_pad_bfs.caminho)})",
-        )
-        st.pyplot(fig_p, use_container_width=True)
-        plt.close(fig_p)
+        with st.container(border=True):
+            cen_pad = motor.fase5.obter_cenario(CENARIO_PADRAO_ID)
+            item_pad = relatorio.resultados_cenarios[CENARIO_PADRAO_ID][alg_vis]
+            st.markdown(f"**Cenário Padrão (8 vértices) — `{' → '.join(item_pad.caminho)}`**")
+            opt_p, _ = construir_opcao_mapa_veridia(
+                grafo=cen_pad.grafo,
+                posicoes=POSICOES_MAPA_PADRAO,
+                modo_escuro=modo_escuro,
+                caminho_destaque=item_pad.caminho,
+                destino_final=cen_pad.destino,
+                pistas_coletadas=item_pad.pistas_coletadas_finais,
+            )
+            st.echarts_chart(
+                opt_p,
+                height=340,
+                alt="Mapa do Cenário Padrão com o caminho da auditoria destacado",
+            )
 
     with c_exp:
-        cen_exp = motor.fase5.obter_cenario(CENARIO_EXPANDIDO_ID)
-        item_exp_bfs = relatorio.resultados_cenarios[CENARIO_EXPANDIDO_ID]["bfs"]
-        fig_e = _desenhar_grafo_veridia(
-            grafo=cen_exp.grafo,
-            posicoes=POSICOES_MAPA_EXPANDIDO,
-            caminho_destaque=list(item_exp_bfs.caminho),
-            destino_final=cen_exp.destino,
-            titulo=f"Cenário Expandido (BFS: {' -> '.join(item_exp_bfs.caminho)})",
-        )
-        st.pyplot(fig_e, use_container_width=True)
-        plt.close(fig_e)
+        with st.container(border=True):
+            cen_exp = motor.fase5.obter_cenario(CENARIO_EXPANDIDO_ID)
+            item_exp = relatorio.resultados_cenarios[CENARIO_EXPANDIDO_ID][alg_vis]
+            st.markdown(f"**Cenário Expandido (14 vértices) — `{' → '.join(item_exp.caminho)}`**")
+            opt_e, _ = construir_opcao_mapa_veridia(
+                grafo=cen_exp.grafo,
+                posicoes=POSICOES_MAPA_EXPANDIDO,
+                modo_escuro=modo_escuro,
+                caminho_destaque=item_exp.caminho,
+                destino_final=cen_exp.destino,
+                pistas_coletadas=item_exp.pistas_coletadas_finais,
+            )
+            st.echarts_chart(
+                opt_e,
+                height=340,
+                alt="Mapa do Cenário Expandido com o caminho da auditoria destacado",
+            )
 
 
 def _renderizar_fase5(motor: GerenciadorSessaoJogo) -> None:
     fase5 = motor.fase5
-    col_tit, col_btn = st.columns([4, 1])
+
+    col_tit, col_btn = st.columns([5, 1.5], vertical_alignment="center")
     with col_tit:
-        st.header("Fase 5: A Auditoria Final")
+        st.header(":material/fact_check: Fase 5: A Auditoria Final")
         st.caption(
-            "Integra todas as etapas anteriores (lote com seed, ordenação, triagem, mapa + AVL), "
-            "compara BFS vs DFS nos Cenários Padrão (8 vértices) e Expandido (14 vértices) e "
-            "ordena o relatório final de consistência com `merge_sort` ou `quick_sort` próprio."
+            "Integra todas as etapas anteriores, compara BFS × DFS nos Cenários Padrão (8 vértices) "
+            "e Expandido (14 vértices) e ordena o dossiê final com `merge_sort` ou `quick_sort` próprio."
         )
     with col_btn:
-        if st.button("Reiniciar Fase 5", key="reset_f5", use_container_width=True):
+        if st.button(
+            "Reiniciar",
+            icon=":material/refresh:",
+            key="reset_f5",
+            width="stretch",
+        ):
             ok, msg = motor.reiniciar_fase("fase5")
+            _limpar_celebracao_fase("fase5")
             _definir_feedback("fase5", ok, msg)
             st.rerun()
 
     _exibir_feedback("fase5")
 
     with st.container(border=True):
-        c1, c2, c3, c4, c5 = st.columns(5)
-        seed_f5 = c1.number_input("Seed da Auditoria", value=2042, step=1, key="f5_seed")
-        qtd_f5 = c2.number_input("Registros do Lote", min_value=10, max_value=300, value=40, step=10, key="f5_qtd")
+        c1, c2, c3, c4, c5 = st.columns(5, vertical_alignment="bottom")
+        seed_f5 = c1.number_input("Seed da auditoria", value=2042, step=1, key="f5_seed")
+        qtd_f5 = c2.number_input(
+            "Registros do lote",
+            min_value=10,
+            max_value=300,
+            value=40,
+            step=10,
+            key="f5_qtd",
+        )
         alg_lote = c3.selectbox(
-            "Ordenação do Lote",
+            "Ordenação do lote",
             options=["merge_sort", "quick_sort", "bubble_sort"],
             key="f5_alg_lote",
         )
         alg_rel = c4.selectbox(
-            "Ordenação do Relatório (9.3)",
+            "Ordenação do relatório",
             options=["merge_sort", "quick_sort"],
             key="f5_alg_rel",
         )
         crit_keys = list(CRITERIOS_RELATORIO_FASE5.keys())
         crit_rel = c5.selectbox(
-            "Critério do Relatório",
+            "Critério do relatório",
             options=crit_keys,
             format_func=lambda k: CRITERIOS_RELATORIO_FASE5[k][0],
             key="f5_crit_rel",
         )
 
-        if st.button("Executar Auditoria Final Completa", type="primary", use_container_width=True):
+        if st.button(
+            "Executar auditoria final completa",
+            icon=":material/gavel:",
+            type="primary",
+            width="stretch",
+            key="f5_btn_executar",
+        ):
             rel = fase5.executar_auditoria_completa(
                 seed=int(seed_f5),
                 quantidade_registros=int(qtd_f5),
@@ -879,9 +1460,12 @@ def _renderizar_fase5(motor: GerenciadorSessaoJogo) -> None:
             st.rerun()
 
     if fase5.ultimo_relatorio is not None:
-        _renderizar_relatorio_fase5(fase5.ultimo_relatorio, motor)
+        _renderizar_relatorio_fase5(fase5.ultimo_relatorio, motor, prefixo_chave="f5_main")
     else:
-        st.info("Configure os parâmetros acima e clique em **Executar Auditoria Final Completa**.")
+        st.info(
+            "Configure os parâmetros acima e clique em **Executar auditoria final completa** para emitir o dossiê.",
+            icon=":material/info:",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -890,58 +1474,91 @@ def _renderizar_fase5(motor: GerenciadorSessaoJogo) -> None:
 
 
 def _renderizar_tela_jogar(motor: GerenciadorSessaoJogo) -> None:
-    chaves_fases = [codigo for codigo, _ in FASES_JOGO]
-    rotulos_fases = {codigo: nome for codigo, nome in FASES_JOGO}
+    selos_por_fase = {
+        "fase1": motor.fase1.esta_concluida(),
+        "fase2": motor.fase2.esta_concluida(),
+        "fase3": motor.fase3.esta_concluida(),
+        "fase4": motor.fase4.esta_concluida(),
+        "fase5": motor.fase5.esta_concluida(),
+    }
+    chaves_fases = [codigo for codigo, _, _ in FASES_JOGO]
+    rotulos_curtos = {codigo: curto for codigo, curto, _ in FASES_JOGO}
 
-    fase_escolhida = st.selectbox(
-        "Escolha a fase que deseja jogar (RF02 — livre navegação e reinício independente):",
+    fase_selecionada = st.segmented_control(
+        "Selecione a fase (RF02 — livre navegação e reinício independente):",
         options=chaves_fases,
-        format_func=lambda k: rotulos_fases[k],
+        default=st.session_state.get("fase_ativa", "fase1"),
+        format_func=lambda k: (
+            f":material/verified: {rotulos_curtos[k]}"
+            if selos_por_fase[k]
+            else f":material/radio_button_unchecked: {rotulos_curtos[k]}"
+        ),
+        key="seletor_fase_jogar",
     )
+    if fase_selecionada is None:
+        fase_selecionada = st.session_state.get("fase_ativa", "fase1")
+    st.session_state["fase_ativa"] = fase_selecionada
 
-    if fase_escolhida == "fase1":
+    if fase_selecionada == "fase1":
         _renderizar_fase1(motor)
-    elif fase_escolhida == "fase2":
+    elif fase_selecionada == "fase2":
         _renderizar_fase2(motor)
-    elif fase_escolhida == "fase3":
+    elif fase_selecionada == "fase3":
         _renderizar_fase3(motor)
-    elif fase_escolhida == "fase4":
+    elif fase_selecionada == "fase4":
         _renderizar_fase4(motor)
-    elif fase_escolhida == "fase5":
+    elif fase_selecionada == "fase5":
         _renderizar_fase5(motor)
 
 
 def _renderizar_tela_solver(motor: GerenciadorSessaoJogo) -> None:
-    st.header("Resolver (Solver Automático — BFS e DFS com AVL)")
+    st.header(":material/hub: Resolver (Solver automático — BFS e DFS com AVL)")
     st.caption(
-        "Executa o solver real consumindo exatamente as mesmas regras `gerar_sucessores` do modo "
-        "manual, com controle de estados visitados pela Árvore AVL própria."
+        "Executa o solver real consumindo exatamente `gerar_sucessores` do modo manual, "
+        "com controle de estados visitados pela Árvore AVL própria e replay passo a passo."
     )
 
     cenarios = motor.fase5.listar_cenarios()
     mapa_nomes = {c.id_cenario: c.nome for c in cenarios}
-    c1, c2 = st.columns(2)
-    cenario_id = c1.selectbox(
-        "Cenário de Mapa",
-        options=[c.id_cenario for c in cenarios],
-        format_func=lambda cid: mapa_nomes[cid],
-    )
-    alg_solver = c2.selectbox(
-        "Algoritmo de Busca",
-        options=["ambos", "bfs", "dfs_recursiva"],
-        format_func=lambda a: {
-            "ambos": "Comparar BFS e DFS Recursiva",
-            "bfs": "BFS (Busca em Largura — Fila própria + AVL)",
-            "dfs_recursiva": "DFS (Busca em Profundidade Recursiva + AVL)",
-        }[a],
-    )
 
-    if st.button("Executar Solver Agora", type="primary", use_container_width=True):
-        if alg_solver in ("ambos", "bfs"):
-            motor.fase5.executar_solver_cenario(cenario_id, "bfs")
-        if alg_solver in ("ambos", "dfs_recursiva"):
-            motor.fase5.executar_solver_cenario(cenario_id, "dfs_recursiva")
-        st.success("Solver executado com validação de equivalência no modo manual!")
+    with st.container(border=True):
+        c1, c2, c3 = st.columns([2, 2, 1.4], vertical_alignment="bottom")
+        cenario_id = c1.selectbox(
+            "Cenário de mapa",
+            options=[c.id_cenario for c in cenarios],
+            format_func=lambda cid: mapa_nomes[cid],
+            key="solver_cenario_sel",
+        )
+        alg_solver = c2.segmented_control(
+            "Algoritmo de busca",
+            options=["ambos", "bfs", "dfs_recursiva"],
+            default="ambos",
+            format_func=lambda a: {
+                "ambos": "BFS + DFS",
+                "bfs": "BFS (Largura)",
+                "dfs_recursiva": "DFS Recursiva",
+            }[a],
+            key="solver_alg_sel",
+        )
+        alg_efetivo = alg_solver or "ambos"
+
+        if c3.button(
+            "Executar solver",
+            icon=":material/play_arrow:",
+            type="primary",
+            width="stretch",
+            key="solver_btn_exec",
+        ):
+            if alg_efetivo in ("ambos", "bfs"):
+                motor.fase5.executar_solver_cenario(cenario_id, "bfs")
+                st.session_state.pop(f"replay_passo_solver_{cenario_id}_bfs", None)
+            if alg_efetivo in ("ambos", "dfs_recursiva"):
+                motor.fase5.executar_solver_cenario(cenario_id, "dfs_recursiva")
+                st.session_state.pop(f"replay_passo_solver_{cenario_id}_dfs", None)
+            st.toast(
+                "Solver executado com equivalência validada no modo manual!",
+                icon=":material/check_circle:",
+            )
 
     cenario_obj = motor.fase5.obter_cenario(cenario_id)
     pos = POSICOES_MAPA_PADRAO if cenario_id == CENARIO_PADRAO_ID else POSICOES_MAPA_EXPANDIDO
@@ -950,94 +1567,130 @@ def _renderizar_tela_solver(motor: GerenciadorSessaoJogo) -> None:
     res_dfs, ctrl_dfs = motor.fase5.obter_ultimo_resultado_busca(cenario_id, "dfs_recursiva")
 
     if res_bfs is not None and ctrl_bfs is not None:
-        fig_b = _desenhar_grafo_veridia(
+        _renderizar_replay_busca(
+            chave_unica=f"solver_{cenario_id}_bfs",
+            titulo=f"{cenario_obj.nome} — BFS (Busca em Largura)",
             grafo=cenario_obj.grafo,
             posicoes=pos,
-            caminho_destaque=res_bfs.caminho_vertices,
             destino_final=cenario_obj.destino,
-            titulo=f"{cenario_obj.nome} — Caminho BFS",
+            resultado=res_bfs,
+            ctrl_avl=ctrl_bfs,
         )
-        st.pyplot(fig_b, use_container_width=True)
-        plt.close(fig_b)
-        _renderizar_detalhes_busca("BFS (Busca em Largura)", res_bfs, ctrl_bfs)
 
     if res_dfs is not None and ctrl_dfs is not None:
-        fig_d = _desenhar_grafo_veridia(
+        _renderizar_replay_busca(
+            chave_unica=f"solver_{cenario_id}_dfs",
+            titulo=f"{cenario_obj.nome} — DFS (Profundidade Recursiva)",
             grafo=cenario_obj.grafo,
             posicoes=pos,
-            caminho_destaque=res_dfs.caminho_vertices,
             destino_final=cenario_obj.destino,
-            titulo=f"{cenario_obj.nome} — Caminho DFS Recursiva",
+            resultado=res_dfs,
+            ctrl_avl=ctrl_dfs,
         )
-        st.pyplot(fig_d, use_container_width=True)
-        plt.close(fig_d)
-        _renderizar_detalhes_busca("DFS (Busca em Profundidade Recursiva)", res_dfs, ctrl_dfs)
 
     if res_bfs is None and res_dfs is None:
-        st.info("Selecione o cenário e clique em **Executar Solver Agora** para visualizar o grafo, ordem de visita e árvore de busca.")
+        st.info(
+            "Selecione o cenário e clique em **Executar solver** para explorar o grafo, "
+            "assistir ao replay passo a passo e inspecionar a AVL.",
+            icon=":material/info:",
+        )
 
 
 def _renderizar_tela_instrucoes() -> None:
-    st.header("Instruções — Urna Lógica: O Enigma da Eleição de Verídia (2042)")
-    st.markdown(
-        """
-### Narrativa (Universo 100% Fictício)
-Na cidade fictícia de **Verídia (2042)**, após o encerramento da votação comunitária, os
-arquivos de auditoria foram embaralhados e bloqueios de segurança foram acionados nas seções.
-Sua missão como auditor lógico é conquistar os **5 Selos de Auditoria**:
-
-1. **Fase 1 — O Arquivo Embaralhado (`Selo 1`)**:
-   Gere um lote determinístico com `seed` fixa e ordene os registros usando **Bubble Sort**,
-   **Merge Sort** ou **Quick Sort** implementados do zero, analisando tempo, comparações e movimentações.
-2. **Fase 2 — A Central de Triagem (`Selo 2`)**:
-   Utilize **Fila (FIFO)**, **Pilha (LIFO)** e **Lista Ligada** próprias para montar a trilha
-   de custódia `E2 -> E4 -> E1 -> E6`. Você pode desfazer qualquer passo usando a Pilha de histórico.
-3. **Fase 3 — O Mapa das Seções (`Selo 3`)**:
-   Navegue pelo grafo próprio de 8 vértices (`A..H`) respeitando limites de energia e portas
-   condicionais (`D` contém `pista_autenticacao` para abrir `H`; `E` contém `pista_sequencia`
-   para abrir `G`). Compare sua rota manual com o **Solver real (BFS e DFS Recursiva)**.
-4. **Fase 4 — O Cofre dos Estados (`Selo 4`)**:
-   Comprove o enigma **"O estado que parece igual"** usando a **Árvore AVL própria**: o mesmo
-   vértice `F` sem pista e com pista gera chaves canônicas distintas e ações diferentes, enquanto
-   configurações equivalentes são barradas sem duplicação.
-5. **Fase 5 — A Auditoria Final (`Selo 5`)**:
-   Integre todas as fases, compare **BFS vs. DFS** no **Cenário Padrão (8 vértices)** e no
-   **Cenário Expandido (14 vértices)** e gere o relatório de consistência ordenado com `merge_sort`
-   ou `quick_sort` próprio.
-        """
+    st.header(":material/menu_book: Instruções — Urna Lógica: Verídia (2042)")
+    st.info(
+        "Na cidade 100% fictícia de **Verídia (2042)**, os arquivos de auditoria comunitária foram "
+        "embaralhados e bloqueios de segurança isolaram as seções. Sua missão é conquistar os "
+        "**5 Selos de Auditoria** usando estruturas de dados e algoritmos construídos do zero.",
+        title="Narrativa da campanha",
+        icon=":material/shield:",
     )
+
+    cartoes = [
+        (
+            ":material/sort: Fase 1 — O Arquivo Embaralhado",
+            "Selo 1",
+            "Gere lotes determinísticos com `seed` fixa, dê seu palpite e compare **Bubble Sort**, "
+            "**Merge Sort** e **Quick Sort** próprios medindo tempo, comparações e movimentações.",
+        ),
+        (
+            ":material/view_kanban: Fase 2 — A Central de Triagem",
+            "Selo 2",
+            "Manobre as evidências entre **Fila (FIFO)**, **Pilha (LIFO)** e **Lista Duplamente Ligada** "
+            "para montar a sequência exata `E2 → E4 → E1 → E6` com suporte completo a **Desfazer**.",
+        ),
+        (
+            ":material/map: Fase 3 — O Mapa das Seções",
+            "Selo 3",
+            "Clique nas estações do mapa de Verídia (8 vértices) gerenciando sua **Energia** e coletando "
+            "`pista_autenticacao` (em `D`) para abrir o Centro de Validação (`H`). Compare sua rota com **BFS/DFS**.",
+        ),
+        (
+            ":material/account_tree: Fase 4 — O Cofre dos Estados",
+            "Selo 4",
+            "Resolva o enigma *'O estado que parece igual'* na **Árvore AVL própria**: prove que `F` sem pista "
+            "e `F` com pista têm chaves distintas, enquanto duplicados são barrados. Inspecione as 4 rotações (`LL`, `RR`, `LR`, `RL`).",
+        ),
+        (
+            ":material/fact_check: Fase 5 — A Auditoria Final",
+            "Selo 5",
+            "Integre todas as fases, compare **BFS × DFS** no **Cenário Padrão (8v)** e no **Cenário Expandido (14v)** "
+            "e emita o dossiê ordenado com `merge_sort` ou `quick_sort` próprio.",
+        ),
+    ]
+
+    with st.grid(2):
+        for titulo, selo, descricao in cartoes:
+            with st.container(border=True):
+                c_t, c_b = st.columns([4, 1], vertical_alignment="center")
+                c_t.markdown(f"**{titulo}**")
+                c_b.badge(selo, color="green")
+                st.markdown(descricao)
 
 
 def _renderizar_tela_resultados(motor: GerenciadorSessaoJogo) -> None:
-    st.header("Resultados e Métricas")
+    st.header(":material/analytics: Resultados e Métricas")
 
     selos = motor.obter_selos()
-    st.subheader(f"Progresso da Sessão Atual ({motor.total_selos_conquistados()}/5 Selos)")
+    st.subheader(f"Progresso da sessão atual ({motor.total_selos_conquistados()}/5 selos)")
     st.dataframe(
         [
             {
                 "Selo": s["selo"],
                 "Fase": s["fase"],
-                "Status": "Conquistado" if s["conquistado"] else "Pendente",
+                "Status": ["Conquistado"] if s["conquistado"] else ["Pendente"],
             }
             for s in selos
         ],
-        use_container_width=True,
+        column_config={
+            "Status": st.column_config.MultiselectColumn(
+                "Status",
+                options=["Conquistado", "Pendente"],
+                color=["green", "gray"],
+            )
+        },
+        hide_index=True,
+        alt="Tabela de progresso dos 5 selos de auditoria na sessão atual",
     )
 
     if motor.fase5.ultimo_relatorio is not None:
-        st.subheader("Último Relatório da Fase 5 (Sessão Atual)")
-        _renderizar_relatorio_fase5(motor.fase5.ultimo_relatorio, motor)
+        st.subheader("Último dossiê da Fase 5 (sessão atual)")
+        _renderizar_relatorio_fase5(motor.fase5.ultimo_relatorio, motor, prefixo_chave="res_f5")
 
-    st.divider()
-    st.subheader("Benchmarks Experimentais (`docs/resultados/`)")
+    st.subheader("Benchmarks experimentais (`docs/resultados/`)")
     dir_res = _RAIZ_PROJETO / "docs" / "resultados"
 
-    if st.button("Executar / Atualizar Benchmarks em docs/resultados/", type="primary"):
+    if st.button(
+        "Executar / atualizar benchmarks em docs/resultados/",
+        icon=":material/speed:",
+        type="primary",
+        key="btn_run_benchmarks",
+    ):
         from src.game.benchmarks import executar_todos_benchmarks
 
-        executar_todos_benchmarks(diretorio_saida=dir_res)
-        st.success("Benchmarks executados e salvos em `docs/resultados/`!")
+        with st.spinner("Executando benchmarks determinísticos (seed=2042)..."):
+            executar_todos_benchmarks(diretorio_saida=dir_res)
+        st.toast("Benchmarks atualizados em docs/resultados/!", icon=":material/check_circle:")
         st.rerun()
 
     img_ord = dir_res / "benchmark_ordenacao.png"
@@ -1045,38 +1698,63 @@ def _renderizar_tela_resultados(motor: GerenciadorSessaoJogo) -> None:
     md_resumo = dir_res / "resumo_benchmarks.md"
     txt_avl = dir_res / "evidencia_avl.txt"
 
-    if img_ord.exists():
-        st.image(str(img_ord), caption="Comparativo de Algoritmos de Ordenação (Bubble, Merge, Quick)")
-    if img_busca.exists():
-        st.image(str(img_busca), caption="Comparativo BFS vs DFS nos Cenários Padrão e Expandido")
+    if img_ord.exists() or img_busca.exists():
+        i1, i2 = st.columns(2)
+        if img_ord.exists():
+            i1.image(
+                str(img_ord),
+                caption="Comparativo de Algoritmos de Ordenação (Bubble, Merge, Quick)",
+                alt="Gráfico de benchmark comparando tempo, comparações e movimentações de Bubble, Merge e Quick Sort",
+            )
+        if img_busca.exists():
+            i2.image(
+                str(img_busca),
+                caption="Comparativo BFS vs DFS nos Cenários Padrão e Expandido",
+                alt="Gráfico de benchmark comparando BFS e DFS nos cenários padrão e expandido",
+            )
     if md_resumo.exists():
-        with st.expander("Resumo dos Benchmarks (Markdown)", expanded=True):
+        with st.expander("Resumo dos benchmarks (Markdown)", expanded=False):
             st.markdown(md_resumo.read_text(encoding="utf-8"))
     if txt_avl.exists():
-        with st.expander("Evidência Técnica da AVL (evidencia_avl.txt)", expanded=False):
+        with st.expander("Evidência técnica da AVL (evidencia_avl.txt)", expanded=False):
             st.code(txt_avl.read_text(encoding="utf-8"), language="text")
     if not (img_ord.exists() or img_busca.exists() or md_resumo.exists()):
         st.info(
             "Nenhum arquivo encontrado em `docs/resultados/`. Clique no botão acima ou execute "
-            "`python -m src.game.benchmarks` no terminal."
+            "`python -m src.game.benchmarks` no terminal.",
+            icon=":material/info:",
         )
 
 
 def _renderizar_tela_sair(motor: GerenciadorSessaoJogo) -> None:
-    st.header("Encerrar Sessão / Sair")
-    st.markdown(
-        "Ao encerrar a sessão, todos os estados em memória serão limpos com segurança "
-        "e o jogo poderá ser reiniciado do zero a qualquer momento."
-    )
-    c1, c2 = st.columns(2)
-    if c1.button("Confirmar Encerramento e Resetar Sessão", type="primary", use_container_width=True):
-        motor.reiniciar_jogo_completo()
-        st.session_state["feedback_fase"] = {}
-        st.session_state["sessao_encerrada"] = True
-        st.rerun()
-    if c2.button("Apenas Limpar Feedbacks", use_container_width=True):
-        st.session_state["feedback_fase"] = {}
-        st.success("Mensagens de feedback limpas.")
+    st.header(":material/logout: Encerrar sessão / Sair")
+    with st.container(border=True):
+        st.markdown(
+            "Ao encerrar a sessão, todos os estados em memória serão limpos com segurança "
+            "e o jogo poderá ser reiniciado do zero a qualquer momento."
+        )
+        c1, c2 = st.columns(2)
+        if c1.button(
+            "Confirmar encerramento e resetar sessão",
+            icon=":material/power_settings_new:",
+            type="primary",
+            width="stretch",
+            key="sair_confirmar",
+        ):
+            motor.reiniciar_jogo_completo()
+            st.session_state["feedback_fase"] = {}
+            st.session_state["selos_celebrados"] = []
+            st.session_state["f1_palpite_resultado"] = None
+            st.session_state["sessao_encerrada"] = True
+            st.rerun()
+        if c2.button(
+            "Apenas limpar mensagens de feedback",
+            icon=":material/cleaning_services:",
+            width="stretch",
+            key="sair_limpar",
+        ):
+            st.session_state["feedback_fase"] = {}
+            st.toast("Mensagens de feedback limpas.", icon=":material/check:")
 
 
 # ---------------------------------------------------------------------------
@@ -1087,20 +1765,29 @@ def _renderizar_tela_sair(motor: GerenciadorSessaoJogo) -> None:
 def main() -> None:
     st.set_page_config(
         page_title="Urna Lógica — Verídia (2042)",
-        page_icon="VL",
+        page_icon=":material/how_to_vote:",
         layout="wide",
     )
 
     motor = _obter_motor()
 
     if st.session_state.get("sessao_encerrada", False):
-        st.title("Urna Lógica — Sessão Encerrada")
-        st.info("Sua sessão de auditoria em Verídia (2042) foi encerrada e reiniciada com segurança.")
-        if st.button("Iniciar Nova Sessão", type="primary"):
+        st.title(":material/how_to_vote: Urna Lógica — Sessão encerrada")
+        st.info(
+            "Sua sessão de auditoria em Verídia (2042) foi encerrada e reiniciada com segurança.",
+            icon=":material/verified_user:",
+        )
+        if st.button(
+            "Iniciar nova sessão",
+            icon=":material/play_arrow:",
+            type="primary",
+            key="btn_nova_sessao",
+        ):
             st.session_state["sessao_encerrada"] = False
             st.rerun()
         return
 
+    _celebrar_novos_selos(motor)
     menu = _renderizar_barra_lateral(motor)
 
     if menu == "Jogar":

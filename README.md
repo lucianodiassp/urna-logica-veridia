@@ -8,7 +8,10 @@ Jogo interativo e motor de auditoria lógica desenvolvido para o Exercício-Prog
 
 ```text
 urna-logica-veridia/
+├── .streamlit/
+│   └── config.toml                  # Tema dual claro/escuro 100% local (sem fontes/APIs externas)
 ├── docs/
+│   ├── registro_iag.md              # Registro de interações com IAG
 │   └── resultados/                  # Gráficos (.png), resumo (.md) e evidência AVL (.txt)
 ├── src/
 │   ├── models/
@@ -32,13 +35,15 @@ urna-logica-veridia/
 │   │   ├── fase5.py                 # Fase 5: A Auditoria Final (2 cenários + motor de sessão)
 │   │   └── benchmarks.py            # Script reproduzível de benchmarks e gráficos
 │   └── ui/
-│       └── app.py                   # Interface web interativa em Streamlit
+│       ├── app.py                   # Interface web interativa em Streamlit (claro/escuro)
+│       └── visualizacoes.py         # Tabuleiro visual, mapa ECharts clicável, AVL em SVG e gráficos
 ├── tests/
 │   ├── test_fase1.py                # Testes unitários da Fase 1 e conformidade AST
 │   ├── test_fase2.py                # Testes unitários da Fase 2 e estruturas lineares
 │   ├── test_fase3.py                # Testes unitários da Fase 3, Grafo, BFS e DFS
 │   ├── test_fase4.py                # Testes unitários da Fase 4 e Árvore AVL
-│   └── test_fase5.py                # Testes de integração (manual vs solver, 2 cenários, benchmarks)
+│   ├── test_fase5.py                # Testes de integração (manual vs solver, 2 cenários, benchmarks)
+│   └── test_ui.py                   # Testes de visualização (claro/escuro) e integração UI (AppTest)
 ├── pytest.ini
 ├── requirements.txt
 └── RULES.md
@@ -79,9 +84,10 @@ urna-logica-veridia/
 streamlit run src/ui/app.py
 ```
 A interface disponibiliza:
+- **Tema Claro/Escuro alternável 100% local** (`.streamlit/config.toml`), com alternância nativa no menu superior direito (`⋮` → *Settings* → *Theme*).
 - **Menu Inicial (RF01):** *Jogar*, *Resolver (Solver)*, *Instruções*, *Resultados/Métricas* e *Sair*.
-- **5 Selos de Auditoria** com barra de progresso em tempo real e livre seleção/reinício independente de cada fase (**RF02**).
-- Visualização ao vivo dos registros embaralhados/ordenados, Fila, Pilha, Lista Ligada (com **Desfazer**), Mapa das Seções, Árvore AVL em ASCII e Auditoria Final nos dois cenários.
+- **5 Selos de Auditoria** com barra de progresso, badges de conquista e livre seleção/reinício independente de cada fase (**RF02**).
+- **Visualizações interativas ao vivo:** gráficos comparativos de ordenação e palpite do auditor (Fase 1), tabuleiro visual de Fila/Pilha/Lista Ligada com **Desfazer** (Fase 2), mapa interativo clicável em ECharts com barra de energia e **replay passo a passo de BFS/DFS** (Fase 3 e Solver), Árvore AVL gráfica em SVG e ASCII com comparativo **Antes × Depois** das 4 rotações (Fase 4) e dossiê da Auditoria Final nos dois cenários (Fase 5).
 
 ### 2. Suíte Completa de Testes Automatizados (`pytest`)
 ```bash
