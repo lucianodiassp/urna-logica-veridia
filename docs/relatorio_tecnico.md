@@ -3,7 +3,7 @@
 **Instituição:** Instituto de Pesquisas Tecnológicas (IPT) — Mestrado Profissional em Computação Aplicada  
 **Disciplina:** Estruturas de Dados e Análise de Algoritmos  
 **Autor:** Luciano Dias de Oliveira  
-**Repositório GitHub:** `https://github.com/lucianodiassp/urna-logica-veridia` *(revisão do autor antes da exportação para PDF)*  
+**Repositório GitHub:** [https://github.com/lucianodiassp/urna-logica-veridia](https://github.com/lucianodiassp/urna-logica-veridia)  
 **Data:** Dezembro/2026  
 
 ---
@@ -146,7 +146,8 @@ urna-logica-veridia/
 ├── docs/
 │   ├── especificacao_regras.md
 │   ├── registro_iag.md
-│   ├── relatorio_tecnico.md               # Este documento
+│   ├── relatorio_tecnico.md               # Este documento (fonte em Markdown)
+│   ├── relatorio_tecnico.pdf              # Versão final exportada em PDF (A4)
 │   └── resultados/
 │       ├── benchmark_ordenacao.png        # Gráfico comparativo Bubble x Merge x Quick
 │       ├── benchmark_busca_bfs_dfs.png    # Gráfico comparativo BFS x DFS + AVL
@@ -597,12 +598,12 @@ Em todas as sprints, a curadoria humana consistiu em auditar o código gerado fr
 
 ### 9.2 Registro Completo de Interações com IAG (`docs/registro_iag.md`)
 
-A tabela abaixo incorpora integralmente todas as linhas registradas em [docs/registro_iag.md](registro_iag.md), acrescida de linhas de lembrete ao final para o registro complementar da Sprint 5 e da elaboração deste relatório:
+A tabela abaixo incorpora integralmente todas as interações registradas em [docs/registro_iag.md](registro_iag.md):
 
 | Ferramenta e data | Objetivo do prompt | Trecho/ideia aproveitada | Alterações feitas por você | Como foi validado |
 | :--- | :--- | :--- | :--- | :--- |
 | Gemini + Antigravity (30/11/2026) | Definir arquitetura modular, stack (Python + Streamlit) e regras de restrição (`RULES.md`) do EP | Separação de pastas (`models`, `structures`, `algorithms`, `game`, `ui`, `tests`) e divisão do projeto em 5 sprints | Adaptação da estrutura para versionamento no GitHub e inclusão das restrições contra uso de funções prontas (`sorted`, `deque`) | Revisão ponto a ponto contra os requisitos funcionais (RF01–RF12) e checklist do enunciado |
-| Antigravity (30/11/2026) | Implementar Sprint 1: classe `Registro`, gerador com `seed`, embaralhamento Fisher-Yates e algoritmos Bubble, Merge e Quick Sort | Esqueleto da classe `Registro`, lógica dos 3 algoritmos de ordenação com contagem de comparações/movimentações e bateria inicial de testes | Revisao no formato de `zona`/`secao`, revisão da chave composta | Execução do `pytest tests/test_fase1.py -v` (incluindo casos-limite: vetor vazio, 1 elemento, ordem inversa e empates na chave composta `zona -> secao -> timestamp`) e inspeção manual confirmando ausência de `.sort()`/`sorted()` |
+| Antigravity (30/11/2026) | Implementar Sprint 1: classe `Registro`, gerador com `seed`, embaralhamento Fisher-Yates e algoritmos Bubble, Merge e Quick Sort | Esqueleto da classe `Registro`, lógica dos 3 algoritmos de ordenação com contagem de comparações/movimentações e bateria inicial de testes | Revisão no formato de `zona`/`secao`, revisão da chave composta | Execução do `pytest tests/test_fase1.py -v` (incluindo casos-limite: vetor vazio, 1 elemento, ordem inversa e empates na chave composta `zona -> secao -> timestamp`) e inspeção manual confirmando ausência de `.sort()`/`sorted()` |
 | Antigravity (30/11/2026) | Implementar Sprint 2: estruturas lineares próprias (`Pilha`, `Fila`, `ListaDuplamenteLigada`) com nós encadeados, regras da Fase 2 (Central de Triagem) e testes | Implementação das classes `No`, `Pilha`, `Fila` e `ListaDuplamenteLigada`, lógica de validação da sequência de custódia (`E2 -> E4 -> E1 -> E6`), mecanismo de `desfazer()` e bateria de testes unitários | Auditoria e validação de conformidade com as regras do EP (confirmando ausência de estruturas nativas/prontas e aderência das regras de custódia e reversão) | Execução do `pytest tests/test_fase2.py -v` cobrindo casos-limite e inspeção manual de `pilha.py`, `fila.py`, `lista_ligada.py` e `fase2.py` confirmando uso exclusivo da classe `No` (`valor`, `proximo`/`anterior`) e uso da classe `Pilha` própria no `desfazer()` revertendo movimentações para a pilha temporária e inserções na lista ligada |
 | Antigravity (30/11/2026) | Implementar Sprint 3: `Grafo` (lista de adjacência), modelo `Estado`, regras da Fase 3 (Mapa das Seções), `BFS`, `DFS` recursiva e testes | Implementação de `Grafo` com 8+ vértices e 10+ arestas, `Estado` com chave canônica, `buscar_bfs` usando `Fila` própria, `buscar_dfs_recursiva` com caso-base explícito e controlador de visitados desacoplado | Auditoria técnica do espaço de estados, verificação das regras de bloqueio de portas e validação do desacoplamento para futura integração da AVL | Execução do `pytest tests/test_fase3.py -v` (incluindo ciclos, portas bloqueadas e estados distintos na mesma posição) e inspeção manual de `busca.py` confirmando uso da `Fila` própria na BFS, recursão segura na DFS e controlador de visitados isolado |
 | Antigravity (30/11/2026) | Implementar Sprint 4: `ArvoreAVL` própria (com as 4 rotações LL, RR, LR, RL), integração da AVL ao controle de visitados da BFS/DFS, Fase 4 (O Cofre dos Estados) e testes | Implementação de `NoAVL`, `ArvoreAVL` com métricas de altura/rotações e `renderizar_ascii()`, adaptador de visitados baseado em AVL na busca e bateria de testes da Fase 4 | Auditoria das rotações de balanceamento, validação da chave canônica de estado na AVL e conferência da remoção de estruturas nativas (`set`/`dict`) no controle de visitados | Execução do `pytest tests/test_fase4.py -v` cobrindo as 4 rotações, buscas existente/inexistente e integração com BFS/DFS, além da inspeção da saída ASCII antes e depois das rotações |
@@ -618,7 +619,7 @@ A tabela abaixo incorpora integralmente todas as linhas registradas em [docs/reg
 - **Modelagem da chave canônica de `Estado` sem estruturas prontas:** garantir que a normalização de `pistas_coletadas` e `portas_liberadas` fosse determinística e comparável diretamente na `ArvoreAVL` sem usar `sorted()` nem `.sort()` exigiu implementar a inserção ordenada lexicográfica própria (`_normalizar_tupla_ordenada`) dentro de `src/models/estado.py`, mantendo o isolamento entre `models/` e `algorithms/`.
 - **Desacoplamento entre modo manual, solver e AVL:** estruturar o projeto para que a Sprint 3 já operasse com um protocolo de visitados (`ControladorVisitados`) permitiu acoplar a `ArvoreAVL` na Sprint 4 sem reescrever `buscar_bfs` nem `buscar_dfs_recursiva`, além de assegurar que `gerar_sucessores()` fosse a única fonte de verdade compartilhada com `mover_manual()`.
 - **Controle de portas assimétricas e evidências visuais da AVL:** na ligação entre setores restritos (`G <-> H`), foi necessário modelar arestas direcionadas assimétricas para que a entrada em `H` exigisse sempre `pista_autenticacao` e a entrada em `G` exigisse sempre `pista_sequencia`. Na `ArvoreAVL`, a captura de *snapshots* ASCII imediatamente antes (`|FB| = 2`) e depois de cada rotação exigiu instrumentação cuidadosa nos métodos de rotação sem impactar a corretude dos ponteiros.
-- **Equilíbrio entre interface rica e execução 100% local:** `Numa visao técnica tudo o que foi especificado foi implementado perfeitamente, mas utilizar streamlit deixou o jogo com um aspecto engessado sem emocao apenas objetivo, talvez utilizar uma outra interface gráfica trovesse mais emoção e aparencia mais agradável ao usuário`.
+- **Equilíbrio entre interface rica e execução 100% local:** De uma visão técnica, tudo o que foi especificado foi implementado perfeitamente; contudo, utilizar Streamlit deixou o jogo com um aspecto mais engessado e puramente objetivo. Talvez o uso de outra interface gráfica trouxesse mais dinamismo e uma aparência mais agradável ao usuário.
 
 ### 10.2 Limitações Conhecidas
 
@@ -638,4 +639,4 @@ A tabela abaixo incorpora integralmente todas as linhas registradas em [docs/reg
 
 O desenvolvimento do **Urna Lógica: O Enigma da Eleição de Verídia (2042)** demonstrou, na prática, como a escolha adequada de estruturas de dados e algoritmos determina diretamente a corretude, a escalabilidade e a clareza de um sistema de resolução de problemas. Todas as estruturas exigidas (`Pilha`, `Fila`, `ListaDuplamenteLigada`, `Grafo` e `ArvoreAVL`) e os algoritmos centrais (`Bubble Sort`, `Merge Sort`, `Quick Sort`, `BFS` e `DFS Recursiva`) foram implementados do zero em arquitetura modular, validados por **95 testes automatizados** (incluindo auditoria AST) e avaliados experimentalmente com `seed = 2042` em cenários de complexidade crescente, confirmando integralmente a aderência entre a teoria assintótica (Big-O) e os resultados empíricos.
 
-— *ver os conceitos apendidos em sala de aula aplicados a um programa dá uma dimensão real que absorvemos um grande conteudo, e que estes conceitos nao ficam somente na base teorica eles possuem real aplicação, mesmo utilizando uma AIG para ajudar a desenvolver, revisar o que ela fez, mantendo as regras pre-estabelecidas, faz com que o conhecimento se firme ainda mais, foi uma boa experiencia*
+Ver os conceitos aprendidos em sala de aula aplicados a um programa dá uma dimensão real de que absorvemos um grande conteúdo e de que esses conceitos não ficam somente na base teórica, mas possuem aplicação prática. Mesmo utilizando uma IAG para auxiliar no desenvolvimento, revisar o que ela produziu e manter as regras preestabelecidas faz com que o conhecimento se firme ainda mais — foi uma ótima experiência.
