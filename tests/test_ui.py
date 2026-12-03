@@ -137,6 +137,12 @@ def test_graficos_ordenacao_echarts_vazio_e_populado() -> None:
 def test_apptest_navegacao_completa_menu_e_fases() -> None:
     at = AppTest.from_file(APP_PATH, default_timeout=15).run()
     assert not at.exception
+    assert at.sidebar.radio[0].value == "Instruções"
+
+    # Inicia a campanha a partir da tela inicial de Instruções
+    at.button(key="btn_iniciar_campanha_instrucoes").click().run()
+    assert not at.exception
+    assert at.sidebar.radio[0].value == "Jogar"
 
     # Fase 1: ordenação e comparativo
     at.button(key="reset_f1").click().run()

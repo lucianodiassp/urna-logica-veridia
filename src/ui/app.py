@@ -41,6 +41,20 @@ from src.game.fase5 import (
 from src.models.estado import Estado
 from src.structures.avl import ArvoreAVL
 from src.structures.grafo import Grafo
+from src.ui.narrador import (
+    PROXIMA_FASE,
+    TransmissaoARIA,
+    criar_transmissao_fase,
+    criar_transmissao_intro,
+    renderizar_popup_aria_typewriter_html,
+)
+from src.ui.styles import (
+    injetar_estilo_terminal,
+    renderizar_banner_desempate_html,
+    renderizar_cofre_aberto_html,
+    renderizar_hud_selos_html,
+    renderizar_telemetria_fase1_html,
+)
 from src.ui.visualizacoes import (
     construir_arvore_desbalanceada_visual,
     construir_graficos_busca_echarts,
@@ -103,11 +117,14 @@ OPCOES_MENU: tuple[tuple[str, str], ...] = (
 
 
 def _eh_modo_escuro() -> bool:
-    """Detecta o tema ativo (claro/escuro) a partir do contexto nativo do Streamlit."""
+    """Detecta o tema ativo (padrão escuro tático, com alternância nativa para claro)."""
     try:
-        return st.context.theme.type == "dark"
+        tipo = st.context.theme.type
+        if tipo in ("dark", "light"):
+            return tipo == "dark"
+        return True
     except Exception:
-        return False
+        return True
 
 
 def _obter_motor() -> GerenciadorSessaoJogo:
@@ -116,21 +133,60 @@ def _obter_motor() -> GerenciadorSessaoJogo:
         st.session_state["motor_veridia"] = GerenciadorSessaoJogo(seed_padrao=2042)
     if "feedback_fase" not in st.session_state:
         st.session_state["feedback_fase"] = {}
+    if "toast_pendente" not in st.session_state:
+        st.session_state["toast_pendente"] = None
     if "sessao_encerrada" not in st.session_state:
         st.session_state["sessao_encerrada"] = False
     if "fase_ativa" not in st.session_state:
         st.session_state["fase_ativa"] = "fase1"
+    if "menu_principal_veridia" not in st.session_state:
+        st.session_state["menu_principal_veridia"] = "Instruções"
+    if "menu_destino_pendente" not in st.session_state:
+        st.session_state["menu_destino_pendente"] = None
     if "selos_celebrados" not in st.session_state:
         st.session_state["selos_celebrados"] = []
     if "f3_mapa_rev" not in st.session_state:
         st.session_state["f3_mapa_rev"] = 0
     if "f1_palpite_resultado" not in st.session_state:
         st.session_state["f1_palpite_resultado"] = None
+    if "aria_ativa" not in st.session_state:
+        st.session_state["aria_ativa"] = True
+    if "aria_eventos_vistos" not in st.session_state:
+        st.session_state["aria_eventos_vistos"] = []
+    if "aria_popup_solicitado" not in st.session_state:
+        st.session_state["aria_popup_solicitado"] = None
+    if "aria_popup_seq" not in st.session_state:
+        st.session_state["aria_popup_seq"] = 0
     return st.session_state["motor_veridia"]
 
 
-def _definir_feedback(chave: str, sucesso: bool, mensagem: str) -> None:
+def _resumir_mensagem_toast(mensagem: str, limite: int = 110) -> str:
+    """Mantém a notificação de toast curta e direta."""
+    limpa = " ".join(mensagem.split())
+    if len(limpa) <= limite:
+        return limpa
+    return limpa[: limite - 1].rstrip() + "…"
+
+
+def _definir_feedback(
+    chave: str,
+    sucesso: bool,
+    mensagem: str,
+    *,
+    icone_toast: str | None = None,
+) -> None:
     st.session_state["feedback_fase"][chave] = (sucesso, mensagem)
+    icone = icone_toast or (":material/check_circle:" if sucesso else ":material/block:")
+    st.session_state["toast_pendente"] = (_resumir_mensagem_toast(mensagem), icone)
+
+
+def _consumir_toast_pendente() -> None:
+    """Exibe o toast enfileirado após `st.rerun()` para feedback tátil instantâneo."""
+    pendente = st.session_state.get("toast_pendente")
+    if pendente is not None:
+        msg_toast, icone = pendente
+        st.session_state["toast_pendente"] = None
+        st.toast(msg_toast, icon=icone)
 
 
 def _exibir_feedback(chave: str) -> None:
@@ -144,9 +200,164 @@ def _exibir_feedback(chave: str) -> None:
         st.error(mensagem, icon=":material/error:")
 
 
+def _abrir_popup_aria(transmissao: TransmissaoARIA) -> None:
+    """Abre janela popup centralizada da A.R.I.A. com texto digitado em tempo real."""
+    icone_modal = {
+        "briefing": ":material/smart_toy:",
+        "alerta": ":material/warning:",
+        "comemorando": ":material/verified:",
+    }[transmissao.expressao]
+
+    st.session_state["aria_popup_seq"] = int(st.session_state.get("aria_popup_seq", 0)) + 1
+    uid = f"{transmissao.evento_id}_{st.session_state['aria_popup_seq']}"
+
+    @st.dialog(
+        transmissao.titulo_modal,
+        width="medium",
+        position="center",
+        dismissible=True,
+        icon=icone_modal,
+    )
+    def _dialog_aria() -> None:
+        st.html(renderizar_popup_aria_typewriter_html(transmissao, uid=uid))
+
+        if transmissao.eh_intro:
+            c1, c2 = st.columns(2)
+            if c1.button(
+                "Começar Investigação (Fase 1) →",
+                icon=":material/play_arrow:",
+                type="primary",
+                width="stretch",
+                key="aria_dlg_ir_f1",
+            ):
+                st.session_state["menu_destino_pendente"] = "Jogar"
+                st.session_state["fase_ativa"] = "fase1"
+                st.session_state["seletor_fase_jogar"] = "fase1"
+                st.rerun()
+            if c2.button(
+                "Ler as Instruções primeiro",
+                icon=":material/menu_book:",
+                width="stretch",
+                key="aria_dlg_fechar_intro",
+            ):
+                st.rerun()
+        elif transmissao.eh_conquista and transmissao.codigo_fase in PROXIMA_FASE:
+            prox_codigo, prox_nome = PROXIMA_FASE[transmissao.codigo_fase]
+            c1, c2 = st.columns(2)
+            if c1.button(
+                f"Avançar para {prox_nome}",
+                icon=":material/arrow_forward:",
+                type="primary",
+                width="stretch",
+                key="aria_dlg_prox_fase",
+            ):
+                st.session_state["fase_ativa"] = prox_codigo
+                st.session_state["seletor_fase_jogar"] = prox_codigo
+                st.rerun()
+            if c2.button(
+                "Continuar nesta fase",
+                icon=":material/close:",
+                width="stretch",
+                key="aria_dlg_ficar",
+            ):
+                st.rerun()
+        else:
+            if st.button(
+                "Entendi — Continuar no jogo",
+                icon=":material/check:",
+                type="primary",
+                width="stretch",
+                key="aria_dlg_ok",
+            ):
+                st.rerun()
+
+    _dialog_aria()
+
+
+def _solicitar_popup_fase_aria(
+    motor: GerenciadorSessaoJogo,
+    codigo_fase: str,
+    *,
+    concluida: bool,
+) -> None:
+    """Enfileira abertura manual do popup da A.R.I.A. para a fase atual."""
+    feedback = st.session_state.get("feedback_fase", {}).get(codigo_fase)
+    ultimo_sucesso: bool | None = feedback[0] if feedback is not None else None
+    st.session_state["aria_popup_solicitado"] = criar_transmissao_fase(
+        codigo_fase,
+        concluida=concluida,
+        ultimo_sucesso=ultimo_sucesso,
+        total_selos=motor.total_selos_conquistados(),
+    )
+
+
+def _processar_popup_aria(motor: GerenciadorSessaoJogo, menu_ativo: str) -> None:
+    """Decide se um único popup da A.R.I.A. deve ser exibido neste rerun."""
+    solicitado = st.session_state.get("aria_popup_solicitado")
+    if isinstance(solicitado, TransmissaoARIA):
+        st.session_state["aria_popup_solicitado"] = None
+        _abrir_popup_aria(solicitado)
+        return
+
+    if not st.session_state.get("aria_ativa", True):
+        return
+
+    vistos: list[str] = st.session_state.setdefault("aria_eventos_vistos", [])
+
+    # 1. Abertura da campanha (página inicial Instruções ou entrada direta em Jogar)
+    if menu_ativo in ("Instruções", "Jogar") and "intro" not in vistos:
+        vistos.append("intro")
+        _abrir_popup_aria(criar_transmissao_intro())
+        return
+
+    if menu_ativo != "Jogar":
+        return
+
+    fase_ativa = str(st.session_state.get("fase_ativa", "fase1"))
+    concluidas = {
+        "fase1": motor.fase1.esta_concluida(),
+        "fase2": motor.fase2.esta_concluida(),
+        "fase3": motor.fase3.esta_concluida(),
+        "fase4": motor.fase4.esta_concluida(),
+        "fase5": motor.fase5.esta_concluida(),
+    }
+
+    # 2. Prioridade máxima na fase: comemorar conquista do Selo da fase ativa
+    chave_conquista = f"conquista_{fase_ativa}"
+    if concluidas.get(fase_ativa, False) and chave_conquista not in vistos:
+        vistos.append(chave_conquista)
+        if f"briefing_{fase_ativa}" not in vistos:
+            vistos.append(f"briefing_{fase_ativa}")
+        _abrir_popup_aria(
+            criar_transmissao_fase(
+                fase_ativa,
+                concluida=True,
+                ultimo_sucesso=True,
+                total_selos=motor.total_selos_conquistados(),
+            )
+        )
+        return
+
+    # 3. Primeira visita a cada fase (1 a 5) ainda não concluída: briefing do objetivo
+    chave_briefing = f"briefing_{fase_ativa}"
+    if (not concluidas.get(fase_ativa, False)) and chave_briefing not in vistos:
+        vistos.append(chave_briefing)
+        _abrir_popup_aria(
+            criar_transmissao_fase(
+                fase_ativa,
+                concluida=False,
+                ultimo_sucesso=None,
+                total_selos=motor.total_selos_conquistados(),
+                forcar_briefing=True,
+            )
+        )
+
+
 def _celebrar_novos_selos(motor: GerenciadorSessaoJogo) -> None:
-    """Dispara notificações leves (toast/balloons) apenas na primeira conquista de cada selo."""
+    """Dispara notificações (toast/balloons) na primeira conquista de cada selo e na Auditoria Final."""
     celebrados: list[str] = st.session_state.setdefault("selos_celebrados", [])
+    baloes_disparados = False
+
     for item in motor.obter_selos():
         chave_selo = str(item["selo"])
         if item["conquistado"] and chave_selo not in celebrados:
@@ -156,9 +367,15 @@ def _celebrar_novos_selos(motor: GerenciadorSessaoJogo) -> None:
                 icon=":material/verified:",
             )
 
+    if motor.fase5.esta_concluida() and "SELO5_BALOES" not in celebrados:
+        celebrados.append("SELO5_BALOES")
+        st.balloons()
+        baloes_disparados = True
+
     if motor.total_selos_conquistados() == 5 and "CAMPANHA_COMPLETA" not in celebrados:
         celebrados.append("CAMPANHA_COMPLETA")
-        st.balloons()
+        if not baloes_disparados:
+            st.balloons()
         st.toast(
             "Auditoria completa! Você conquistou todos os 5 Selos de Verídia (2042)!",
             icon=":material/workspace_premium:",
@@ -178,8 +395,14 @@ def _limpar_celebracao_fase(codigo_fase: str) -> None:
     alvo = mapa_selo.get(codigo_fase)
     if alvo and alvo in celebrados:
         celebrados.remove(alvo)
+    if codigo_fase == "fase5" and "SELO5_BALOES" in celebrados:
+        celebrados.remove("SELO5_BALOES")
     if "CAMPANHA_COMPLETA" in celebrados:
         celebrados.remove("CAMPANHA_COMPLETA")
+    vistos: list[str] = st.session_state.get("aria_eventos_vistos", [])
+    chave_conquista = f"conquista_{codigo_fase}"
+    if chave_conquista in vistos:
+        vistos.remove(chave_conquista)
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +410,25 @@ def _limpar_celebracao_fase(codigo_fase: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@st.fragment
+def _reconstruir_caminho_ate_estado(
+    estado_alvo: Estado,
+    arvore_busca: dict[Estado, tuple[Estado | None, str]],
+) -> list[str]:
+    """Reconstrói a sequência de vértices da origem até `estado_alvo` na árvore de busca."""
+    caminho_reverso: list[str] = []
+    atual: Estado | None = estado_alvo
+    passos_restantes = len(arvore_busca) + 1
+    while atual is not None and passos_restantes > 0:
+        caminho_reverso.append(atual.posicao_atual)
+        entrada = arvore_busca.get(atual)
+        if entrada is None:
+            break
+        atual = entrada[0]
+        passos_restantes -= 1
+    caminho_reverso.reverse()
+    return caminho_reverso
+
+
 def _renderizar_replay_busca(
     chave_unica: str,
     titulo: str,
@@ -197,7 +438,7 @@ def _renderizar_replay_busca(
     resultado: ResultadoBusca,
     ctrl_avl: ControladorVisitadosAVL,
 ) -> None:
-    """Exibe mapa com replay passo a passo da exploração, métricas e inspeção técnica."""
+    """Exibe mapa com replay fluido (sem piscar), métricas e inspeção técnica."""
     modo_escuro = _eh_modo_escuro()
     ordem = resultado.ordem_visita
     total_passos = max(1, len(ordem))
@@ -238,80 +479,154 @@ def _renderizar_replay_busca(
                 icon=":material/warning:",
             )
 
-        # Replay interativo passo a passo sobre `ordem_visita`
+        # Replay interativo passo a passo + animação fluida via fragmento (key fixa no ECharts)
         if ordem:
             chave_passo = f"replay_passo_{chave_unica}"
+            chave_anim = f"replay_animando_{chave_unica}"
+            chave_tick0 = f"replay_tick0_{chave_unica}"
+
             if chave_passo not in st.session_state:
                 st.session_state[chave_passo] = total_passos
             if st.session_state[chave_passo] > total_passos:
                 st.session_state[chave_passo] = total_passos
+            if chave_anim not in st.session_state:
+                st.session_state[chave_anim] = False
 
-            st.markdown("##### :material/play_circle: Replay passo a passo da exploração")
-            col_ctrl1, col_ctrl2, col_ctrl3, col_slider = st.columns(
-                [1, 1, 1, 4],
-                vertical_alignment="bottom",
-            )
-            if col_ctrl1.button(
-                "Início",
-                icon=":material/first_page:",
-                key=f"btn_ini_{chave_unica}",
-                width="stretch",
-            ):
-                st.session_state[chave_passo] = 1
-            if col_ctrl2.button(
-                "Anterior",
-                icon=":material/chevron_left:",
-                key=f"btn_ant_{chave_unica}",
-                width="stretch",
-            ):
-                st.session_state[chave_passo] = max(1, st.session_state[chave_passo] - 1)
-            if col_ctrl3.button(
-                "Próximo",
-                icon=":material/chevron_right:",
-                key=f"btn_prox_{chave_unica}",
-                width="stretch",
-            ):
-                st.session_state[chave_passo] = min(
-                    total_passos,
-                    st.session_state[chave_passo] + 1,
+            c_tit_rep, c_vel_rep = st.columns([3, 2], vertical_alignment="center")
+            with c_tit_rep:
+                st.markdown("##### :material/play_circle: Replay e animação da exploração")
+            with c_vel_rep:
+                velocidade_seg = st.slider(
+                    "Velocidade (s/passo)",
+                    min_value=0.15,
+                    max_value=1.0,
+                    value=0.35,
+                    step=0.05,
+                    format="%.2fs",
+                    key=f"vel_anim_{chave_unica}",
                 )
 
-            passo_atual = col_slider.slider(
-                "Passo da busca (ordem de expansão real)",
-                min_value=1,
-                max_value=total_passos,
-                key=chave_passo,
-            )
+            animando_agora = bool(st.session_state.get(chave_anim, False))
+            intervalo_fragmento = float(velocidade_seg) if animando_agora else None
 
-            estado_foco = ordem[passo_atual - 1]
-            visitados_ate_passo = [e.posicao_atual for e in ordem[:passo_atual]]
-            mostrar_caminho_final = (passo_atual == total_passos) and resultado.encontrou
+            @st.fragment(run_every=intervalo_fragmento)
+            def _palco_replay_fluido() -> None:
+                esta_animando = bool(st.session_state.get(chave_anim, False))
+                if esta_animando:
+                    if st.session_state.get(chave_tick0, False):
+                        st.session_state[chave_tick0] = False
+                    elif int(st.session_state[chave_passo]) < total_passos:
+                        st.session_state[chave_passo] = int(st.session_state[chave_passo]) + 1
+                    else:
+                        st.session_state[chave_anim] = False
+                        st.toast(
+                            f"Exploração concluída: {total_passos} estados visitados.",
+                            icon=":material/play_circle:",
+                        )
+                        st.rerun()
 
-            pistas_foco = ", ".join(estado_foco.pistas_coletadas) or "nenhuma"
-            st.caption(
-                f"Passo **{passo_atual}/{total_passos}** — Expandindo vértice "
-                f"`{estado_foco.posicao_atual}` | Pistas: `{pistas_foco}` | "
-                f"Energia restante: `{estado_foco.energia_restante}` | "
-                f"Custo acumulado: `{estado_foco.custo_acumulado}`"
-            )
+                col_ctrl1, col_ctrl2, col_ctrl3, col_anim = st.columns(
+                    [1, 1, 1, 2.2],
+                    vertical_alignment="bottom",
+                )
+                if col_ctrl1.button(
+                    "Início",
+                    icon=":material/first_page:",
+                    key=f"btn_ini_{chave_unica}",
+                    width="stretch",
+                ):
+                    st.session_state[chave_passo] = 1
+                    if st.session_state.get(chave_anim, False):
+                        st.session_state[chave_anim] = False
+                        st.rerun()
+                if col_ctrl2.button(
+                    "Anterior",
+                    icon=":material/chevron_left:",
+                    key=f"btn_ant_{chave_unica}",
+                    width="stretch",
+                ):
+                    st.session_state[chave_passo] = max(1, int(st.session_state[chave_passo]) - 1)
+                    if st.session_state.get(chave_anim, False):
+                        st.session_state[chave_anim] = False
+                        st.rerun()
+                if col_ctrl3.button(
+                    "Próximo",
+                    icon=":material/chevron_right:",
+                    key=f"btn_prox_{chave_unica}",
+                    width="stretch",
+                ):
+                    st.session_state[chave_passo] = min(
+                        total_passos,
+                        int(st.session_state[chave_passo]) + 1,
+                    )
+                    if st.session_state.get(chave_anim, False):
+                        st.session_state[chave_anim] = False
+                        st.rerun()
 
-            opt_mapa, _ = construir_opcao_mapa_veridia(
-                grafo=grafo,
-                posicoes=posicoes,
-                modo_escuro=modo_escuro,
-                posicao_atual=estado_foco.posicao_atual,
-                caminho_destaque=resultado.caminho_vertices if mostrar_caminho_final else None,
-                destino_final=destino_final,
-                pistas_coletadas=estado_foco.pistas_coletadas,
-                vertices_visitados_replay=visitados_ate_passo,
-                selecionavel=False,
-            )
-            st.echarts_chart(
-                opt_mapa,
-                height=380,
-                key=f"echarts_replay_{chave_unica}",
-                alt=f"Mapa interativo do replay de {titulo} no passo {passo_atual}",
-            )
+                if st.session_state.get(chave_anim, False):
+                    if col_anim.button(
+                        "⏹ Pausar Exploração",
+                        key=f"btn_anim_{chave_unica}",
+                        width="stretch",
+                    ):
+                        st.session_state[chave_anim] = False
+                        st.rerun()
+                else:
+                    if col_anim.button(
+                        "▶ Assistir Exploração",
+                        type="primary",
+                        key=f"btn_anim_{chave_unica}",
+                        width="stretch",
+                    ):
+                        if int(st.session_state[chave_passo]) >= total_passos:
+                            st.session_state[chave_passo] = 1
+                        st.session_state[chave_anim] = True
+                        st.session_state[chave_tick0] = True
+                        st.rerun()
+
+                passo_atual = st.slider(
+                    "Passo da busca (ordem de expansão real)",
+                    min_value=1,
+                    max_value=total_passos,
+                    key=chave_passo,
+                )
+
+                estado_foco = ordem[passo_atual - 1]
+                visitados_ate_passo = [e.posicao_atual for e in ordem[:passo_atual]]
+                mostrar_caminho_final = (passo_atual == total_passos) and resultado.encontrou
+                caminho_ate_foco = (
+                    resultado.caminho_vertices
+                    if mostrar_caminho_final
+                    else _reconstruir_caminho_ate_estado(estado_foco, resultado.arvore_busca)
+                )
+                pistas_foco = ", ".join(estado_foco.pistas_coletadas) or "nenhuma"
+                trajeto_txt = " → ".join(caminho_ate_foco) if caminho_ate_foco else estado_foco.posicao_atual
+
+                st.caption(
+                    f"Passo **{passo_atual}/{total_passos}** — Expandindo vértice "
+                    f"`{estado_foco.posicao_atual}` | Trajeto até aqui: `{trajeto_txt}` | "
+                    f"Pistas: `{pistas_foco}` | Energia: `{estado_foco.energia_restante}` | "
+                    f"Custo: `{estado_foco.custo_acumulado}`"
+                )
+                opt_mapa, _ = construir_opcao_mapa_veridia(
+                    grafo=grafo,
+                    posicoes=posicoes,
+                    modo_escuro=modo_escuro,
+                    posicao_atual=estado_foco.posicao_atual,
+                    caminho_destaque=caminho_ate_foco,
+                    destino_final=destino_final,
+                    pistas_coletadas=estado_foco.pistas_coletadas,
+                    vertices_visitados_replay=visitados_ate_passo,
+                    selecionavel=False,
+                )
+                st.echarts_chart(
+                    opt_mapa,
+                    height=380,
+                    key=f"echarts_replay_{chave_unica}",
+                    alt=f"Mapa interativo da exploração de {titulo}",
+                )
+
+            _palco_replay_fluido()
 
         with st.expander("Inspecionar ordem de visita, árvore de busca e AVL", icon=":material/account_tree:"):
             aba_ordem, aba_arvore, aba_avl_svg, aba_avl_txt = st.tabs(
@@ -354,7 +669,7 @@ def _renderizar_replay_busca(
 def _renderizar_barra_lateral(motor: GerenciadorSessaoJogo) -> str:
     with st.sidebar:
         st.title(":material/how_to_vote: Urna Lógica")
-        st.caption("O Enigma da Eleição de Verídia (2042)")
+        st.caption("Terminal de Investigação Forense · Verídia (2042)")
 
         st.subheader("Menu inicial")
         mapa_rotulos = {chave: rotulo for chave, rotulo in OPCOES_MENU}
@@ -386,6 +701,20 @@ def _renderizar_barra_lateral(motor: GerenciadorSessaoJogo) -> str:
                         color="gray",
                     )
 
+        st.toggle(
+            "Popups automáticos A.R.I.A.",
+            key="aria_ativa",
+            help="Abre automaticamente a janela da A.R.I.A. na história inicial, entrada das fases e conquistas.",
+        )
+        if st.button(
+            "Rever história (A.R.I.A.)",
+            icon=":material/smart_toy:",
+            width="stretch",
+            key="btn_rever_intro_aria",
+        ):
+            st.session_state["aria_popup_solicitado"] = criar_transmissao_intro()
+            st.rerun()
+
         st.caption(
             ":material/contrast: Alterne entre **Claro** e **Escuro** no menu "
             "superior direito (`⋮` → *Settings* → *Theme*)."
@@ -403,6 +732,9 @@ def _renderizar_barra_lateral(motor: GerenciadorSessaoJogo) -> str:
             st.session_state["selos_celebrados"] = []
             st.session_state["f3_mapa_rev"] = st.session_state.get("f3_mapa_rev", 0) + 1
             st.session_state["f1_palpite_resultado"] = None
+            st.session_state["aria_eventos_vistos"] = []
+            st.session_state["aria_popup_solicitado"] = None
+            st.session_state["menu_destino_pendente"] = "Instruções"
             st.toast(msg if ok else "Falha ao reiniciar.", icon=":material/restart_alt:")
             st.rerun()
 
@@ -435,13 +767,17 @@ def _renderizar_fase1(motor: GerenciadorSessaoJogo) -> None:
     fase1 = motor.fase1
     modo_escuro = _eh_modo_escuro()
 
-    col_tit, col_dica, col_btn = st.columns([5, 1.5, 1.5], vertical_alignment="center")
+    col_tit, col_aria, col_dica, col_btn = st.columns([4.4, 1.3, 1.2, 1.3], vertical_alignment="center")
     with col_tit:
         st.header(":material/sort: Fase 1: O Arquivo Embaralhado")
         st.caption(
             "Gere lotes determinísticos com `seed` fixa e ordene os registros fictícios "
             "com Bubble Sort, Merge Sort ou Quick Sort próprios."
         )
+    with col_aria:
+        if st.button("A.R.I.A.", icon=":material/smart_toy:", key="aria_btn_f1", width="stretch"):
+            _solicitar_popup_fase_aria(motor, "fase1", concluida=fase1.esta_concluida())
+            st.rerun()
     with col_dica:
         with st.popover("Dica", icon=":material/lightbulb:", width="stretch"):
             st.markdown(
@@ -558,13 +894,24 @@ def _renderizar_fase1(motor: GerenciadorSessaoJogo) -> None:
             )
 
     resumo = fase1.obter_resumo()
-    ultimo = resumo["ultimo_resultado"]
-    if ultimo is not None:
-        with st.grid(4):
-            st.metric("Algoritmo", ALGORITMOS_ORDENACAO[ultimo["algoritmo"]][0], border=True)
-            st.metric("Tempo (ms)", f"{ultimo['tempo_ms']:.3f}", border=True)
-            st.metric("Comparações", ultimo["comparacoes"], border=True)
-            st.metric("Movimentações", ultimo["movimentacoes"], border=True)
+    st.html(
+        renderizar_banner_desempate_html(
+            criterio_atual=str(criterio_sel),
+            nome_criterio=CRITERIOS_ORDENACAO[criterio_sel][0],
+            modo_escuro=modo_escuro,
+        )
+    )
+
+    html_telemetria = renderizar_telemetria_fase1_html(
+        resumo["historico_execucoes"],
+        seed_atual=int(resumo["seed"]),
+        quantidade_atual=int(resumo["quantidade"]),
+        criterio_atual=str(criterio_sel),
+        modo_escuro=modo_escuro,
+    )
+    if html_telemetria:
+        st.markdown("##### :material/monitoring: Telemetria simultânea (Bubble × Merge × Quick)")
+        st.html(html_telemetria)
 
     graficos_ord = construir_graficos_ordenacao_echarts(
         resumo["historico_execucoes"],
@@ -590,7 +937,24 @@ def _renderizar_fase1(motor: GerenciadorSessaoJogo) -> None:
                     alt="Gráfico de barras comparando o tempo em milissegundos dos algoritmos de ordenação",
                 )
 
-    col_cfg_reg = {
+    eh_composta = criterio_sel == "composta"
+    col_cfg_reg: dict[str, Any] = {
+        "ID": st.column_config.TextColumn(
+            "ID",
+            help="Identificador forense do registro (VR-xxxx)",
+        ),
+        "Zona": st.column_config.NumberColumn(
+            "Zona · [1º]" if eh_composta else "Zona",
+            help="1º critério de ordenação na chave composta (zona → seção → timestamp)",
+        ),
+        "Seção": st.column_config.NumberColumn(
+            "Seção · [2º]" if eh_composta else "Seção",
+            help="2º critério de desempate na chave composta (zona → seção → timestamp)",
+        ),
+        "Horário": st.column_config.TextColumn(
+            "Horário · [3º]" if eh_composta else "Horário",
+            help="3º critério de desempate na chave composta (zona → seção → timestamp)",
+        ),
         "Status": st.column_config.MultiselectColumn(
             "Status",
             options=["CONFERIDO", "PENDENTE", "DIVERGENTE"],
@@ -652,13 +1016,17 @@ def _renderizar_fase2(motor: GerenciadorSessaoJogo) -> None:
     fase2 = motor.fase2
     modo_escuro = _eh_modo_escuro()
 
-    col_tit, col_dica, col_btn = st.columns([5, 1.5, 1.5], vertical_alignment="center")
+    col_tit, col_aria, col_dica, col_btn = st.columns([4.4, 1.3, 1.2, 1.3], vertical_alignment="center")
     with col_tit:
         st.header(":material/view_kanban: Fase 2: A Central de Triagem")
         st.caption(
             "Organize as evidências fictícias na trilha de custódia usando exclusivamente "
             "Fila (FIFO), Pilha (LIFO) e Lista Ligada próprias, com histórico de Desfazer."
         )
+    with col_aria:
+        if st.button("A.R.I.A.", icon=":material/smart_toy:", key="aria_btn_f2", width="stretch"):
+            _solicitar_popup_fase_aria(motor, "fase2", concluida=fase2.esta_concluida())
+            st.rerun()
     with col_dica:
         with st.popover("Dica", icon=":material/lightbulb:", width="stretch"):
             st.markdown(
@@ -757,7 +1125,7 @@ def _renderizar_fase2(motor: GerenciadorSessaoJogo) -> None:
         key="f2_desfazer",
     ):
         ok, msg = fase2.desfazer()
-        _definir_feedback("fase2", ok, msg)
+        _definir_feedback("fase2", ok, msg, icone_toast=":material/undo:" if ok else ":material/block:")
         st.rerun()
 
 
@@ -765,13 +1133,17 @@ def _renderizar_fase3(motor: GerenciadorSessaoJogo) -> None:
     fase3 = motor.fase3
     modo_escuro = _eh_modo_escuro()
 
-    col_tit, col_dica, col_btn = st.columns([5, 1.5, 1.5], vertical_alignment="center")
+    col_tit, col_aria, col_dica, col_btn = st.columns([4.4, 1.3, 1.2, 1.3], vertical_alignment="center")
     with col_tit:
         st.header(":material/map: Fase 3: O Mapa das Seções de Verídia")
         st.caption(
             "Clique diretamente em uma estação vizinha no mapa (ou use os botões laterais) "
             "para coletar pistas, desbloquear portas e alcançar o Centro de Validação (H)."
         )
+    with col_aria:
+        if st.button("A.R.I.A.", icon=":material/smart_toy:", key="aria_btn_f3", width="stretch"):
+            _solicitar_popup_fase_aria(motor, "fase3", concluida=fase3.esta_concluida())
+            st.rerun()
     with col_dica:
         with st.popover("Dica", icon=":material/lightbulb:", width="stretch"):
             st.markdown(
@@ -875,7 +1247,7 @@ def _renderizar_fase3(motor: GerenciadorSessaoJogo) -> None:
                                     st.rerun()
 
             st.caption(
-                "Azul: posição atual · Âmbar: pista disponível · Verde: destino (H) / trajeto · "
+                "Ciano: posição atual · Âmbar: pista disponível · Verde: destino (H) / trajeto / porta liberada · "
                 "Linha tracejada vermelha `[BLOQ]`: porta condicional bloqueada"
             )
 
@@ -940,6 +1312,7 @@ def _renderizar_fase3(motor: GerenciadorSessaoJogo) -> None:
     ):
         motor.executar_solver_fase3("bfs")
         st.session_state.pop("replay_passo_f3_bfs", None)
+        st.session_state["replay_animando_f3_bfs"] = False
         st.rerun()
     if s2.button(
         "Executar Solver DFS Recursiva (+ AVL)",
@@ -950,6 +1323,7 @@ def _renderizar_fase3(motor: GerenciadorSessaoJogo) -> None:
     ):
         motor.executar_solver_fase3("dfs_recursiva")
         st.session_state.pop("replay_passo_f3_dfs", None)
+        st.session_state["replay_animando_f3_dfs"] = False
         st.rerun()
 
     if "bfs" in motor.ultimo_solver_fase3:
@@ -980,13 +1354,17 @@ def _renderizar_fase4(motor: GerenciadorSessaoJogo) -> None:
     fase4 = motor.fase4
     modo_escuro = _eh_modo_escuro()
 
-    col_tit, col_dica, col_btn = st.columns([5, 1.5, 1.5], vertical_alignment="center")
+    col_tit, col_aria, col_dica, col_btn = st.columns([4.4, 1.3, 1.2, 1.3], vertical_alignment="center")
     with col_tit:
         st.header(':material/account_tree: Fase 4: O Cofre dos Estados ("O estado que parece igual")')
         st.caption(
             "Inspecione a Árvore AVL própria graficamente e em ASCII, comprove chaves distintas "
             "no mesmo vértice F e veja duplicados barrados sem desbalancear a árvore."
         )
+    with col_aria:
+        if st.button("A.R.I.A.", icon=":material/smart_toy:", key="aria_btn_f4", width="stretch"):
+            _solicitar_popup_fase_aria(motor, "fase4", concluida=fase4.esta_concluida())
+            st.rerun()
     with col_dica:
         with st.popover("Dica", icon=":material/lightbulb:", width="stretch"):
             st.markdown(
@@ -1117,7 +1495,7 @@ def _renderizar_fase4(motor: GerenciadorSessaoJogo) -> None:
             renderizar_arvore_avl_svg(
                 fase4.avl.raiz,
                 modo_escuro=modo_escuro,
-                titulo="Estrutura balanceada da ArvoreAVL própria (verde: FB=0 | azul: |FB|=1)",
+                titulo="Estrutura balanceada da ArvoreAVL própria (verde: FB=0 | ciano: |FB|=1)",
             )
         )
     with aba_ascii:
@@ -1234,10 +1612,17 @@ def _renderizar_relatorio_fase5(
     modo_escuro = _eh_modo_escuro()
 
     if relatorio.consistencia_aprovada:
-        st.success(
-            relatorio.resumo_executivo,
-            title="Dossiê Oficial de Verídia (2042) — Consistência Aprovada",
-            icon=":material/verified:",
+        st.html(
+            renderizar_cofre_aberto_html(
+                resumo_executivo=relatorio.resumo_executivo,
+                trilha_validada=relatorio.trilha_validada,
+                custo_energia=relatorio.custo_energia_consumida,
+                avl_altura=relatorio.avl_altura,
+                avl_rotacoes=relatorio.avl_rotacoes,
+                tempo_ms=relatorio.tempo_ms,
+                algoritmo_relatorio=relatorio.algoritmo_ordenacao_relatorio,
+                modo_escuro=modo_escuro,
+            )
         )
     else:
         st.error(
@@ -1385,13 +1770,17 @@ def _renderizar_relatorio_fase5(
 def _renderizar_fase5(motor: GerenciadorSessaoJogo) -> None:
     fase5 = motor.fase5
 
-    col_tit, col_btn = st.columns([5, 1.5], vertical_alignment="center")
+    col_tit, col_aria, col_btn = st.columns([4.8, 1.3, 1.4], vertical_alignment="center")
     with col_tit:
         st.header(":material/fact_check: Fase 5: A Auditoria Final")
         st.caption(
             "Integra todas as etapas anteriores, compara BFS × DFS nos Cenários Padrão (8 vértices) "
             "e Expandido (14 vértices) e ordena o dossiê final com `merge_sort` ou `quick_sort` próprio."
         )
+    with col_aria:
+        if st.button("A.R.I.A.", icon=":material/smart_toy:", key="aria_btn_f5", width="stretch"):
+            _solicitar_popup_fase_aria(motor, "fase5", concluida=fase5.esta_concluida())
+            st.rerun()
     with col_btn:
         if st.button(
             "Reiniciar",
@@ -1552,9 +1941,11 @@ def _renderizar_tela_solver(motor: GerenciadorSessaoJogo) -> None:
             if alg_efetivo in ("ambos", "bfs"):
                 motor.fase5.executar_solver_cenario(cenario_id, "bfs")
                 st.session_state.pop(f"replay_passo_solver_{cenario_id}_bfs", None)
+                st.session_state[f"replay_animando_solver_{cenario_id}_bfs"] = False
             if alg_efetivo in ("ambos", "dfs_recursiva"):
                 motor.fase5.executar_solver_cenario(cenario_id, "dfs_recursiva")
                 st.session_state.pop(f"replay_passo_solver_{cenario_id}_dfs", None)
+                st.session_state[f"replay_animando_solver_{cenario_id}_dfs"] = False
             st.toast(
                 "Solver executado com equivalência validada no modo manual!",
                 icon=":material/check_circle:",
@@ -1597,7 +1988,31 @@ def _renderizar_tela_solver(motor: GerenciadorSessaoJogo) -> None:
 
 
 def _renderizar_tela_instrucoes() -> None:
-    st.header(":material/menu_book: Instruções — Urna Lógica: Verídia (2042)")
+    col_tit, col_aria, col_play = st.columns([4.4, 1.5, 2.1], vertical_alignment="center")
+    with col_tit:
+        st.header(":material/menu_book: Instruções — Urna Lógica: Verídia (2042)")
+    with col_aria:
+        if st.button(
+            "Ouvir A.R.I.A.",
+            icon=":material/smart_toy:",
+            width="stretch",
+            key="btn_aria_instrucoes",
+        ):
+            st.session_state["aria_popup_solicitado"] = criar_transmissao_intro()
+            st.rerun()
+    with col_play:
+        if st.button(
+            "Começar Investigação (Fase 1)",
+            icon=":material/play_arrow:",
+            type="primary",
+            width="stretch",
+            key="btn_iniciar_campanha_instrucoes",
+        ):
+            st.session_state["menu_destino_pendente"] = "Jogar"
+            st.session_state["fase_ativa"] = "fase1"
+            st.session_state["seletor_fase_jogar"] = "fase1"
+            st.rerun()
+
     st.info(
         "Na cidade 100% fictícia de **Verídia (2042)**, os arquivos de auditoria comunitária foram "
         "embaralhados e bloqueios de segurança isolaram as seções. Sua missão é conquistar os "
@@ -1745,6 +2160,9 @@ def _renderizar_tela_sair(motor: GerenciadorSessaoJogo) -> None:
             st.session_state["feedback_fase"] = {}
             st.session_state["selos_celebrados"] = []
             st.session_state["f1_palpite_resultado"] = None
+            st.session_state["aria_eventos_vistos"] = []
+            st.session_state["aria_popup_solicitado"] = None
+            st.session_state["menu_destino_pendente"] = "Instruções"
             st.session_state["sessao_encerrada"] = True
             st.rerun()
         if c2.button(
@@ -1769,7 +2187,11 @@ def main() -> None:
         layout="wide",
     )
 
+    modo_escuro = _eh_modo_escuro()
+    injetar_estilo_terminal(modo_escuro)
+
     motor = _obter_motor()
+    _consumir_toast_pendente()
 
     if st.session_state.get("sessao_encerrada", False):
         st.title(":material/how_to_vote: Urna Lógica — Sessão encerrada")
@@ -1788,7 +2210,18 @@ def main() -> None:
         return
 
     _celebrar_novos_selos(motor)
+    destino_menu = st.session_state.pop("menu_destino_pendente", None)
+    if destino_menu is not None:
+        st.session_state["menu_principal_veridia"] = destino_menu
     menu = _renderizar_barra_lateral(motor)
+
+    st.html(
+        renderizar_hud_selos_html(
+            motor.obter_selos(),
+            motor.total_selos_conquistados(),
+            modo_escuro=modo_escuro,
+        )
+    )
 
     if menu == "Jogar":
         _renderizar_tela_jogar(motor)
@@ -1800,6 +2233,8 @@ def main() -> None:
         _renderizar_tela_resultados(motor)
     elif menu == "Sair":
         _renderizar_tela_sair(motor)
+
+    _processar_popup_aria(motor, menu)
 
 
 if __name__ == "__main__":

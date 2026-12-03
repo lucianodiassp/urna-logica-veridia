@@ -23,55 +23,59 @@ from src.structures.grafo import Grafo
 
 
 def obter_paleta(modo_escuro: bool) -> dict[str, str]:
-    """Retorna tokens de cor consistentes para os modos claro e escuro."""
+    """Retorna tokens de cor táticos consistentes para os modos escuro (padrão) e claro."""
     if modo_escuro:
         return {
-            "bg": "#0B1120",
-            "surface": "#111827",
-            "surface_alt": "#1E293B",
-            "border": "#334155",
-            "text": "#F1F5F9",
-            "muted": "#94A3B8",
-            "emerald": "#10B981",
-            "emerald_bg": "rgba(16, 185, 129, 0.16)",
-            "blue": "#3B82F6",
-            "blue_bg": "rgba(59, 130, 246, 0.18)",
-            "amber": "#F59E0B",
-            "amber_bg": "rgba(245, 158, 11, 0.18)",
-            "red": "#EF4444",
-            "red_bg": "rgba(239, 68, 68, 0.18)",
-            "teal": "#14B8A6",
-            "violet": "#A78BFA",
-            "node_default": "#334155",
-            "node_border": "#64748B",
-            "edge_default": "#475569",
-            "edge_label_bg": "#0F172A",
-            "tooltip_bg": "#0F172A",
-            "tooltip_border": "#334155",
+            "bg": "#0B1020",
+            "surface": "#131B31",
+            "surface_alt": "#0E162B",
+            "border": "#24324D",
+            "text": "#E6EDF3",
+            "muted": "#8B9BB4",
+            "cyan": "#00E5FF",
+            "cyan_bg": "rgba(0, 229, 255, 0.16)",
+            "emerald": "#00E676",
+            "emerald_bg": "rgba(0, 230, 118, 0.16)",
+            "blue": "#00E5FF",
+            "blue_bg": "rgba(0, 229, 255, 0.16)",
+            "amber": "#FFB300",
+            "amber_bg": "rgba(255, 179, 0, 0.18)",
+            "red": "#FF5252",
+            "red_bg": "rgba(255, 82, 82, 0.18)",
+            "teal": "#00E676",
+            "violet": "#B388FF",
+            "node_default": "#1E2B45",
+            "node_border": "#3B527A",
+            "edge_default": "#3B527A",
+            "edge_label_bg": "#0B1020",
+            "tooltip_bg": "#0B1020",
+            "tooltip_border": "#00E5FF",
         }
     return {
-        "bg": "#F8FAFC",
+        "bg": "#F4F7FB",
         "surface": "#FFFFFF",
-        "surface_alt": "#F1F5F9",
+        "surface_alt": "#E9EFF7",
         "border": "#CBD5E1",
         "text": "#0F172A",
         "muted": "#475569",
+        "cyan": "#0284C7",
+        "cyan_bg": "rgba(2, 132, 199, 0.12)",
         "emerald": "#059669",
         "emerald_bg": "rgba(5, 150, 105, 0.12)",
-        "blue": "#2563EB",
-        "blue_bg": "rgba(37, 99, 235, 0.12)",
+        "blue": "#0284C7",
+        "blue_bg": "rgba(2, 132, 199, 0.12)",
         "amber": "#D97706",
         "amber_bg": "rgba(217, 119, 6, 0.12)",
         "red": "#DC2626",
         "red_bg": "rgba(220, 38, 38, 0.12)",
-        "teal": "#0D9488",
+        "teal": "#059669",
         "violet": "#7C3AED",
         "node_default": "#475569",
         "node_border": "#1E293B",
         "edge_default": "#94A3B8",
         "edge_label_bg": "#FFFFFF",
         "tooltip_bg": "#FFFFFF",
-        "tooltip_border": "#CBD5E1",
+        "tooltip_border": "#0284C7",
     }
 
 
@@ -490,7 +494,7 @@ def construir_opcao_mapa_veridia(
             or (aresta.destino, aresta.origem) in pares_caminho
         )
         eh_assimetrica = (aresta.origem, aresta.destino) in (("G", "H"), ("H", "G"))
-        if (not eh_assimetrica) and (par_chave in pares_desenhados) and (not eh_no_caminho):
+        if (not eh_assimetrica) and (par_chave in pares_desenhados):
             continue
         pares_desenhados.append(par_chave)
 
@@ -581,7 +585,9 @@ def construir_opcao_mapa_veridia(
 
     option: dict[str, Any] = {
         "backgroundColor": "transparent",
-        "animationDurationUpdate": 350,
+        "animation": True,
+        "animationDuration": 0,
+        "animationDurationUpdate": 180,
         "tooltip": {
             "trigger": "item",
             "backgroundColor": p["tooltip_bg"],
